@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
-from .detect import Detection, detect_bands, membrane_rect
+from .detect import Detection, detect_auto, detect_bands, membrane_rect
 from .imagej import (GrayImage, Rect, background_level, measure, net_intden,
                      read_image, rolling_ball_background)
 
@@ -92,12 +93,16 @@ def analyse(paths, groups: list[str], repeats: int,
                 debug=dict(manual=True, origin=(0, 0)),
             )
         else:
-            det = detect_bands(img, expected_lanes=per_image, band_row=band_row,
-                               rel_height=rel_height, roi_fit=roi_fit)
-            if len(det.lanes) != per_image:
-                raise RuntimeError(
-                    f"{path}: 检测到 {len(det.lanes)} 条泳道，期望 {per_image} 条。\n"
-                    f"  请用页面上的「校正取样框」手动调整，或在配置里写 rois / 用 --band-row 指定条带行。")
+            det = detect_auto(img, expected_lanes=per_image, band_row=band_row,
+                              roi_fit=roi_fit)
+            n_all = int(det.debug.get("n_all") or len(det.lanes))
+            if n_all > per_image:
+                print(f"[提示] {Path(path).name}: 这条膜上检出 {n_all} 个条带位置，"
+                      f"当前按 {per_image} 条计算（分组 × 重复）。"
+                      f"若实际就是 {n_all} 条，请把分组/重复次数改成对应数量后重跑。")
+            elif len(det.lanes) < per_image:
+                print(f"[提示] {Path(path).name}: 只检出 {len(det.lanes)} 条，少于设置的 "
+                      f"{per_image} 条（空泳道太多？），已按检出位置补齐。")
 
         membrane = det.band_rect
         bg_plane = (rolling_ball_background(img, bg_radius)

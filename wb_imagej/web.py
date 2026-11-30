@@ -145,7 +145,8 @@ class Handler(BaseHTTPRequestHandler):
             expected = int(expected) if expected else None
             row = payload.get("band_row")
             row = int(row) if row else None
-            det = detect_bands(img, expected_lanes=expected, band_row=row)
+            # 不按"期望条数"裁剪：先让图像自己说有几条，数量对不上时前端会提示用户改设置
+            det = detect_bands(img, expected_lanes=None, band_row=row)
 
             m = det.band_rect
             pad_x = int(m.w * 0.05)

@@ -90,6 +90,11 @@
   .empty{color:#9aa3af;font-size:13px;padding:26px 0;text-align:center;width:100%}
   .tips{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.8}
   .tips kbd{background:#f1f3f5;border:1px solid #e0e3e7;border-radius:4px;padding:0 4px;font-size:11px}
+  .warn{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 0;padding:9px 12px;
+        border:1px solid #fcd34d;background:#fffbeb;border-radius:9px;font-size:12.5px;color:#92400e}
+  .warn button{padding:5px 10px;font-size:12px;border-radius:7px;border:1px solid #f59e0b;
+        background:#fff;color:#92400e;cursor:pointer}
+  .warn button:hover{background:#fef3c7}
 </style>
 </head>
 <body>
@@ -121,6 +126,7 @@
   <div class="card" id="card-roi">
     <h2>2. 取样框 <span id="roi-head">识别完请核对，框没对准的地方直接拖</span></h2>
     <div class="tabs" id="roi-tabs"></div>
+    <div class="warn hidden" id="roi-warn"></div>
     <div class="stage" id="roi-stage">
       <div class="empty" id="roi-empty">选好图片后会自动识别条带</div>
       <canvas id="roi-canvas" class="hidden"></canvas>
@@ -314,6 +320,50 @@ function renderTabs() {
 
 function entry() { return roi.active >= 0 ? roi.entries[roi.active] : null; }
 
+// 图像检出的条数 ≠ 当前设置（分组×重复）时，给一条明确的提示 + 一键处理
+function updateWarn() {
+  const box = $("roi-warn");
+  const e = entry();
+  if (!e) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  const want = e.expected || 0;
+  const got = e.rois.length;
+  if (!want || got === want) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+
+  const g = groupList().length;
+  const canSet = got > 0 && g > 0 && got % g === 0;
+  const diff = got - want;
+  let html = `这张图上检出 <b>${got}</b> 条泳道，当前设置是 <b>${want}</b> 条（${g} 组 × ${repeats()} 次）。`;
+  if (diff > 0) {
+    html += canSet
+      ? ` <button id="w-use">按 ${got} 条计算（${g} 组 × ${got / g} 次）</button>`
+      : ` <span>${got} 条不能被 ${g} 组整除，请改分组数（如 con,mod,si）</span>`;
+    html += ` <button id="w-drop">删掉 ${diff} 个最弱的框</button>`;
+  } else {
+    html += ` <button id="w-add">补 ${-diff} 个框</button>`;
+  }
+  box.innerHTML = html;
+  box.classList.remove("hidden");
+
+  const use = $("w-use");
+  if (use) use.onclick = () => {
+    $("repeats").value = String(got / g);
+    localStorage.setItem("wb_repeats", $("repeats").value);
+    roi.entries.forEach(x => { if (x.side === e.side) x.expected = got; });
+    renderTabs(); draw();
+  };
+  const drop = $("w-drop");
+  if (drop) drop.onclick = () => {
+    const idx = e.rois.map((r, i) => i).sort((a, b) => (e.snr[a] ?? 99) - (e.snr[b] ?? 99));
+    const kill = new Set(idx.slice(0, diff));
+    e.rois = e.rois.filter((_, i) => !kill.has(i));
+    e.snr = e.snr.filter((_, i) => !kill.has(i));
+    roi.sel = -1;
+    draw(); renderTabs();
+  };
+  const add = $("w-add");
+  if (add) add.onclick = () => { for (let k = 0; k < -diff; k++) $("btn-add").click(); };
+}
+
 function draw() {
   const e = entry();
   const cv = $("roi-canvas"), empty = $("roi-empty"), stage = $("roi-stage");
@@ -379,6 +429,7 @@ function draw() {
     (e.markers ? ` · 已剔除 marker ${e.markers} 条` : "") +
     (weak ? ` · ${weak} 个弱/空框（红色编号）` : "");
   $("roi-info").style.color = mismatch ? "#b45309" : "";
+  updateWarn();
 }
 
 // ---------- 交互 ----------
@@ -559,8 +610,13 @@ $("btn-reset").onclick = () => {
 };
 
 ["groups", "repeats"].forEach(k => $(k).addEventListener("change", () => {
-  // 期望框数变了，提示重新识别
-  if (roi.entries.length) renderTabs();
+  if (!roi.entries.length) return;
+  const n = expectedTotal();
+  roi.entries.forEach(x => {
+    const per = Math.max(1, Math.round(n / Math.max(1, state[x.side].length)));
+    x.expected = per;
+  });
+  renderTabs(); draw();
 }));
 
 // ---------- 运行 ----------

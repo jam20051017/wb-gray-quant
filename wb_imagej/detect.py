@@ -98,7 +98,10 @@ def white_tophat(sub: np.ndarray, ksize: int) -> np.ndarray:
 
 
 # 行剖面上"峰高不到中位数的这个比例"就当作噪声峰丢掉
-WEAK_PEAK_FRAC = 0.22
+WEAK_PEAK_FRAC = 0.25
+# 取样框相对条带半高宽的倍数（横向 / 纵向）
+ROI_W_FRAC = 2.8
+ROI_H_FRAC = 2.7
 
 
 def _robust_sigma(a: np.ndarray) -> float:
@@ -344,6 +347,7 @@ def _resolve_lanes(peaks: list[tuple[int, float]], expected: int | None,
         return []
     items = sorted(peaks, key=lambda t: t[0])
     d0 = np.diff([x for x, _ in items])
+    d0 = d0[d0 > 4]                       # 忽略"同一泳道被切成两个峰"的极小间隔
     pit = float(np.median(d0)) if d0.size else 0.0
 
     merged: list[tuple[int, float]] = []
@@ -383,6 +387,39 @@ def _resolve_lanes(peaks: list[tuple[int, float]], expected: int | None,
             i = max(cand, key=lambda k: d[k])
             pos.insert(i + 1, (pos[i] + pos[i + 1]) / 2)
     return [int(round(v)) for v in pos]
+
+
+def _fwhm(prof: np.ndarray) -> float:
+    """一维剖面的半高全宽（px），线性插值到半高位置。
+
+    这是"条带看起来有多宽/多高"的直接量度：阈值法量出来的包围盒会被拖尾、弥散、
+    相邻带粘连撑大 2~5 倍，而半高宽基本不受影响。
+    """
+    p1 = ndi.gaussian_filter1d(np.asarray(prof, dtype=np.float64), 1.0)
+    if p1.size < 3:
+        return 0.0
+    base = float(np.percentile(p1, 10))
+    pk = float(p1.max())
+    if pk - base <= 1e-6:
+        return 0.0
+    half = base + (pk - base) * 0.5
+    i = int(np.argmax(p1))
+    l, r = i, i
+    while l > 0 and p1[l] > half:
+        l -= 1
+    while r < p1.size - 1 and p1[r] > half:
+        r += 1
+
+    def _interp(a: int, b: int) -> float:
+        # a 在半高之外、b 在之内（或相反），线性插值找交点
+        ya, yb = p1[a] - half, p1[b] - half
+        if abs(yb - ya) < 1e-9:
+            return float(b)
+        return a + (0 - ya) / (yb - ya) * (b - a)
+
+    left = _interp(l, l + 1) if l < i else float(i)
+    right = _interp(r, r - 1) if r > i else float(i)
+    return max(0.0, right - left)
 
 
 def _fit_line(xs: np.ndarray, ys: np.ndarray) -> tuple[float, float]:
@@ -513,6 +550,9 @@ def _detect_once(img: GrayImage,
     else:
         edges = np.array([sensors[0] - 40, sensors[0] + 40]) if sensors.size else np.array([])
     noise = _robust_sigma(flat)
+
+    # 中心：仍用"阈值分割出的连通块"的加权重心（比 LoG 峰值稳，不受长拖尾牵引）
+    # 尺寸：用水平/竖直剖面的半高全宽 —— 阈值包围盒会被拖尾、粘连撑大 2~5 倍
     blobs = []
     for i, cx in enumerate(centers):
         pad = max(4, int((edges[i + 1] - edges[i]) * 0.12))
@@ -522,30 +562,39 @@ def _detect_once(img: GrayImage,
         if win.size == 0:
             continue
         pk = float(win.max())
-        if pk <= 0:
-            continue
         thr = max(pk * 0.22, noise * 3.0)
         m = win >= thr
         lab, n = ndi.label(m)
         if n == 0:
+            blobs.append(dict(x=float(cx), y=float(tilt_b), peak=0.0,
+                              w=int(band_h_hint * 2), h=int(band_h_hint), snr=0.0))
             continue
-        # 只保留包含该泳道峰值的连通块，避免把隔壁条带算进来
         px = int(np.clip(round(cx) - xa, 0, win.shape[1] - 1))
-        col = win[:, px]
-        seed_y = int(np.argmax(col))
-        best = int(lab[seed_y, px])
-        if best == 0:
-            best = int(np.argmax(ndi.sum(win * m, lab, range(1, n + 1)))) + 1
-        mm = lab == best
+        seed_lab = int(lab[int(np.argmax(win[:, px])), px])
+        if seed_lab == 0:
+            seed_lab = int(np.argmax(ndi.sum(win * m, lab, range(1, n + 1)))) + 1
+        mm = lab == seed_lab
         yy, xx = np.where(mm)
         wgt = win[mm]
         tot = float(wgt.sum())
         cy = lo_y + float((yy * wgt).sum() / tot)
         cxx = xa + float((xx * wgt).sum() / tot)
+
+        # 尺寸：水平/竖直剖面的半高全宽（比阈值包围盒稳得多）
+        cx_i = int(np.clip(round(cxx) - xa, 0, win.shape[1] - 1))
+        cy_i = int(np.clip(round(cy) - lo_y, 0, win.shape[0] - 1))
+        bw_h = max(3, int(round(band_h_hint * 0.6)))
+        horiz = win[max(0, cy_i - 2):cy_i + 3, :].mean(axis=0)
+        vert = win[:, max(0, cx_i - bw_h):cx_i + bw_h + 1].mean(axis=1)
+        fw = _fwhm(horiz)
+        fh = _fwhm(vert)
+        if fw < 4:                              # 半高宽量不出来，退回连通块尺寸
+            fw = float(xx.max() - xx.min() + 1)
+        if fh < 3:
+            fh = float(yy.max() - yy.min() + 1)
         blobs.append(dict(x=cxx, y=cy, peak=pk,
-                          w=int(xx.max() - xx.min() + 1),
-                          h=int(yy.max() - yy.min() + 1),
-                          snr=pk / max(noise, 1e-6)))
+                          w=int(max(6, round(fw))), h=int(max(3, round(fh))),
+                          snr=pk / max(noise, 1e-6), fwhm=(fw, fh)))
 
     # ---------- 5.5) 局部吸附：把每个框小幅挪到对比度最强处（只修残差，不重排队形） ----------
     # 自动识别难免差十几个像素；这一步用"框内平均信号"做局部最优，把残差吃掉。
@@ -583,6 +632,44 @@ def _detect_once(img: GrayImage,
                       w=int(band_h_hint * 2), h=int(band_h_hint),
                       snr=0.0) for cx in centers]
 
+    # 同一张膜上的条带尺寸应该相仿：把离群的小/大尺寸拉回中位数的 0.45~2.0 倍，
+    # 免得某个"肩峰"被量成 8 px 宽的假条带（那样既框不住带，也躲不过重叠合并）
+    if len(blobs) >= 3:
+        wm = float(np.percentile([b["w"] for b in blobs], 65))   # 以"多数条带"为基准，避开被量小的离群值
+        hm = float(np.percentile([b["h"] for b in blobs], 65))
+        for b in blobs:
+            b["w"] = int(min(max(b["w"], 0.45 * wm), 2.0 * wm))
+            b["h"] = int(min(max(b["h"], 0.45 * hm), 2.0 * hm))
+
+    # ---------- 5.6) 同一个条带被切成两个"泳道"时合并（框重叠超过 45% 就只留信号强的） ----------
+    if len(blobs) > 1:
+        def _iou(u, v) -> float:
+            uw, uh = u["w"] * ROI_W_FRAC, u["h"] * ROI_H_FRAC
+            vw, vh = v["w"] * ROI_W_FRAC, v["h"] * ROI_H_FRAC
+            ix = max(0.0, min(u["x"] + uw / 2, v["x"] + vw / 2)
+                     - max(u["x"] - uw / 2, v["x"] - vw / 2))
+            iy = max(0.0, min(u["y"] + uh / 2, v["y"] + vh / 2)
+                     - max(u["y"] - uh / 2, v["y"] - vh / 2))
+            inter = ix * iy
+            union = uw * uh + vw * vh - inter
+            return inter / union if union > 0 else 0.0
+
+        xs_ = sorted(b["x"] for b in blobs)
+        gaps_ = [d for d in np.diff(xs_) if d > 4]
+        pitch_ = float(np.median(gaps_)) if gaps_ else 0.0
+        order = sorted(range(len(blobs)), key=lambda i: -blobs[i].get("snr", 0.0))
+        keep: list[int] = []
+        for i in order:
+            ok = True
+            for k in keep:
+                near = pitch_ <= 0 or abs(blobs[i]["x"] - blobs[k]["x"]) < 0.55 * pitch_
+                if near and _iou(blobs[i], blobs[k]) > 0.45:
+                    ok = False
+                    break
+            if ok:
+                keep.append(i)
+        blobs = [blobs[i] for i in sorted(keep)]
+
     # flat 坐标 → 原图坐标：original_y = flat_y + a·x
     for b in blobs:
         b["y"] = b["y"] + tilt_a * b["x"]
@@ -596,8 +683,10 @@ def _detect_once(img: GrayImage,
     if roi_fit == "band":
         roi_w = roi_h = None
     else:
-        roi_w = int(round(max(bw_med * 1.30, bh_med * 1.15, 6)))
-        roi_h = int(round(max(bh_med * 1.85, bh_med * 1.6, 8)))
+        # 尺寸按"半高宽的倍数"给：横向 2.4×、纵向 2.7×，等于把条带的尾巴也框进来，
+        # 与 ImageJ 里手动画的框（约 2~3 倍条带可见尺寸）一致；纯 FWHM 会漏掉尾部信号。
+        roi_w = int(round(max(bw_med * ROI_W_FRAC, bh_med * 1.15, 6)))
+        roi_h = int(round(max(bh_med * ROI_H_FRAC, bh_med * 1.6, 8)))
         pitchs = np.diff(np.sort([b["x"] for b in blobs]))
         if pitchs.size:
             roi_w = int(min(roi_w, max(6, float(np.median(pitchs)) * 0.92)))
@@ -710,6 +799,9 @@ def detect_bands(img: GrayImage,
             dict(ksize_frac=0.13, hi_f=0.24, lo_f=0.45),    # 弥散 / 大条带
             dict(ksize_frac=0.10, hi_f=0.09, lo_f=0.28),    # 极弱条带
         ]
+    else:
+        # 不给期望条数时（"这膜到底有几条"由图像自己说），多试一组更灵敏的
+        variants.append(dict(ksize_frac=0.085, hi_f=0.12, lo_f=0.30))
 
     best: Detection | None = None
     best_score = -1e18
@@ -725,3 +817,27 @@ def detect_bands(img: GrayImage,
                 return det          # 数量对、信号足，不再试
     return best if best is not None else _detect_once(
         img, expected_lanes, band_row, roi_fit, mrect=mrect)
+
+
+def detect_auto(img: GrayImage,
+                expected_lanes: int | None = None,
+                band_row: int | None = None,
+                roi_fit: str = "global") -> Detection:
+    """先让图像自己说"有几条"，再和期望值核对。
+
+    给了期望条数时，结果仍按期望条数输出（否则报告的行列对不上），但会把
+    **图像实际检出多少条**记在 `debug["n_all"]` / `debug["extras"]` 里，
+    上层据此提示"这条膜上其实还有 K 个位置"——不再静默地把多出来的泳道藏掉。
+    """
+    if not expected_lanes:
+        det = detect_bands(img, expected_lanes=None, band_row=band_row, roi_fit=roi_fit)
+        det.debug["n_all"] = len(det.lanes)
+        det.debug["extras"] = 0
+        return det
+
+    full = detect_bands(img, expected_lanes=None, band_row=band_row, roi_fit=roi_fit)
+    n_all = len(full.lanes)
+    det = detect_bands(img, expected_lanes=expected_lanes, band_row=band_row, roi_fit=roi_fit)
+    det.debug["n_all"] = n_all
+    det.debug["extras"] = max(0, n_all - len(det.lanes))
+    return det

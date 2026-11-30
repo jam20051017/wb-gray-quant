@@ -42,7 +42,7 @@ def main() -> int:
 
     shutil.copytree(ROOT / "wb_imagej", pkg / "wb_imagej", ignore=IGNORE)
     (pkg / "tests").mkdir()
-    for t in ("selfcheck.py", "ij_verify.py"):
+    for t in ("selfcheck.py", "ij_verify.py", "bench_detect.py"):
         src_t = ROOT / "tests" / t
         if src_t.exists():
             shutil.copy2(src_t, pkg / "tests" / t)
