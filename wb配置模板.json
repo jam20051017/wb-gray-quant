@@ -1,0 +1,44 @@
+{
+  "report": {
+    "客户姓名": "",
+    "标本来源": "",
+    "标本类型": "",
+    "标本数量": "",
+    "指标数量": 1,
+    "报告日期": "",
+    "检测指标": "",
+    "上样体积": 10
+  },
+  "groups": [
+    "con",
+    "mod"
+  ],
+  "repeats": 3,
+  "bit_mode": "imagej8",
+  "target": {
+    "name": "ETS1",
+    "image": "ETS1.tiff",
+    "band_row": null,
+    "rois": {},
+    "condition": {
+      "mw": "50kDa",
+      "gel": 0.1,
+      "stack_v": 80,
+      "sep_v": 120,
+      "transfer": "40min"
+    }
+  },
+  "reference": {
+    "name": "GAPDH",
+    "image": "GAPDH.tiff",
+    "band_row": null,
+    "rois": {},
+    "condition": {
+      "mw": "36kDa",
+      "gel": 0.1,
+      "stack_v": 80,
+      "sep_v": 120,
+      "transfer": "40min"
+    }
+  }
+}

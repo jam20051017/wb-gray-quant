@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WB 灰度定量（ImageJ 算法）</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#fff; --line:#e3e6ea; --text:#1f2328; --muted:#6b7280;
+    --accent:#2563eb; --accent-2:#1d4ed8; --ok:#16a34a; --warn:#b45309; --err:#dc2626;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:"Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;}
+  .wrap{max-width:960px;margin:0 auto;padding:26px 20px 60px}
+  header{display:flex;align-items:baseline;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+  h1{font-size:22px;margin:0;font-weight:650;letter-spacing:.2px}
+  .badge{font-size:12px;color:var(--muted);border:1px solid var(--line);background:#fff;
+         padding:2px 8px;border-radius:999px}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 16px;line-height:1.7}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+        padding:16px 18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+  .card h2{font-size:14px;margin:0 0 12px;font-weight:650;color:#111827}
+  .card h2 span{color:var(--muted);font-weight:400;margin-left:8px;font-size:12px}
+  .drops{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media (max-width:680px){.drops{grid-template-columns:1fr}}
+  .drop{border:1.5px dashed #cfd4dc;border-radius:10px;padding:16px 14px;text-align:center;
+        cursor:pointer;transition:.15s;background:#fafbfc}
+  .drop:hover,.drop.over{border-color:var(--accent);background:#f2f6ff}
+  .drop.has{border-style:solid;border-color:#bbf7d0;background:#f6fef9}
+  .drop .t{font-size:13px;font-weight:600;margin-bottom:4px}
+  .drop .n{font-size:12px;color:var(--muted);word-break:break-all;line-height:1.5}
+  .drop .i{font-size:22px;margin-bottom:5px}
+  .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 14px}
+  @media (max-width:680px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}
+  input[type=text],input[type=number]{width:100%;padding:8px 10px;border:1px solid var(--line);
+        border-radius:8px;font-size:13px;color:var(--text);background:#fff;outline:none}
+  input[type=text]:focus,input[type=number]:focus{border-color:var(--accent);
+        box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+  .span2{grid-column:span 2}
+  .span4{grid-column:span 4}
+  @media (max-width:680px){.span2,.span4{grid-column:span 2}}
+  .opts{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:#374151;margin-bottom:4px}
+  .opts label{display:flex;align-items:center;gap:6px;color:#374151;font-size:13px;margin:0;cursor:pointer}
+  .actions{display:flex;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
+  button{font-family:inherit;font-size:13px;padding:8px 15px;border-radius:9px;border:1px solid var(--line);
+         background:#fff;color:var(--text);cursor:pointer;transition:.15s}
+  button:hover{background:#f6f7f9}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;padding:10px 22px}
+  button.primary:hover{background:var(--accent-2)}
+  button:disabled{opacity:.55;cursor:not-allowed}
+  .hint{font-size:12px;color:var(--muted)}
+  .bar{height:4px;background:#e9edf3;border-radius:99px;overflow:hidden;margin-top:2px;display:none}
+  .bar.on{display:block}
+  .bar i{display:block;height:100%;width:35%;background:linear-gradient(90deg,#93c5fd,#2563eb,#93c5fd);
+         border-radius:99px;animation:slide 1.1s infinite}
+  @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(320%)}}
+  .files{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  @media (max-width:680px){.files{grid-template-columns:1fr}}
+  a.file{display:flex;align-items:center;gap:10px;padding:11px 13px;border:1px solid var(--line);
+         border-radius:10px;text-decoration:none;color:var(--text);background:#fff;transition:.15s}
+  a.file:hover{border-color:#c7d2fe;background:#f8faff}
+  a.file .ic{width:30px;height:30px;border-radius:8px;background:#eef2ff;color:#3730a3;
+             display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:none}
+  a.file .nm{font-size:13px;font-weight:600;word-break:break-all}
+  a.file .sz{font-size:11.5px;color:var(--muted)}
+  a.file.main{border-color:#bbf7d0;background:#f6fef9}
+  a.file.main .ic{background:#dcfce7;color:#166534}
+  .status{font-size:13px;margin:10px 0 0}
+  .status.ok{color:var(--ok)} .status.err{color:var(--err)} .status.warn{color:var(--warn)}
+  details{margin-top:12px}
+  summary{cursor:pointer;font-size:12.5px;color:var(--muted);outline:none}
+  pre{background:#0f172a;color:#e2e8f0;padding:12px 14px;border-radius:10px;font-size:12px;
+      line-height:1.55;overflow:auto;max-height:340px;white-space:pre-wrap;word-break:break-all;margin:8px 0 0}
+  .hidden{display:none}
+  footer{margin-top:22px;font-size:12px;color:#9aa3af;text-align:center;line-height:1.7}
+
+  /* ---- 取样框编辑器 ---- */
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+  .tab{font-size:12.5px;padding:5px 12px;border-radius:999px;border:1px solid var(--line);
+       background:#fff;cursor:pointer;color:#374151}
+  .tab.on{background:#eef2ff;border-color:#c7d2fe;color:#1d4ed8;font-weight:600}
+  .tab b{font-weight:600}
+  .stage{background:#0b0f16;border-radius:10px;padding:6px;display:flex;justify-content:center;
+         min-height:80px;position:relative;overflow:hidden}
+  #roi-canvas{display:block;cursor:crosshair;touch-action:none;max-width:100%}
+  .roi-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+  .roi-bar .hint{margin-left:auto}
+  .empty{color:#9aa3af;font-size:13px;padding:26px 0;text-align:center;width:100%}
+  .tips{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.8}
+  .tips kbd{background:#f1f3f5;border:1px solid #e0e3e7;border-radius:4px;padding:0 4px;font-size:11px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>WB 灰度定量</h1>
+    <span class="badge" id="ver">ImageJ 算法</span>
+  </header>
+  <p class="sub">选图 → 核对取样框（可直接拖动）→ 生成。表格版式、灰度算法与 ImageJ 一致，框放到哪，就按哪算。</p>
+
+  <div class="card">
+    <h2>1. 原始图片 <span>点一下选择，或把文件拖进来；同一蛋白分在多张膜上就一次多选</span></h2>
+    <div class="drops">
+      <div class="drop" id="drop-t" data-key="target">
+        <div class="i">🧬</div>
+        <div class="t">目标蛋白图</div>
+        <div class="n" id="name-t">未选择</div>
+      </div>
+      <div class="drop" id="drop-r" data-key="reference">
+        <div class="i">📏</div>
+        <div class="t">内参蛋白图</div>
+        <div class="n" id="name-r">未选择</div>
+      </div>
+    </div>
+    <input type="file" id="file-t" accept=".tif,.tiff,.png,.jpg,.jpeg,.bmp" multiple class="hidden">
+    <input type="file" id="file-r" accept=".tif,.tiff,.png,.jpg,.jpeg,.bmp" multiple class="hidden">
+  </div>
+
+  <div class="card" id="card-roi">
+    <h2>2. 取样框 <span id="roi-head">识别完请核对，框没对准的地方直接拖</span></h2>
+    <div class="tabs" id="roi-tabs"></div>
+    <div class="stage" id="roi-stage">
+      <div class="empty" id="roi-empty">选好图片后会自动识别条带</div>
+      <canvas id="roi-canvas" class="hidden"></canvas>
+    </div>
+    <div class="roi-bar">
+      <button id="btn-redetect">重新识别</button>
+      <button id="btn-add">加一个框</button>
+      <button id="btn-avg">等间距重排</button>
+      <button id="btn-same">统一尺寸</button>
+      <button id="btn-del">删掉选中</button>
+      <button id="btn-reset">还原识别结果</button>
+      <span class="hint" id="roi-info"></span>
+    </div>
+    <div class="tips">
+      拖动框内部 = 移动；拖边/角 = 改大小；双击框 = 删除。<kbd>←↑→↓</kbd> 微调 1 px（按住 <kbd>Shift</kbd> 为 10 px）。
+      每个图上的框数要等于「分组数 × 重复次数 ÷ 图数」，多出来的框（比如把 marker 的横档也框进来了）直接双击删掉。
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. 参数</h2>
+    <div class="grid">
+      <div><label>目标蛋白名</label><input type="text" id="t_name" value="ETS1"></div>
+      <div><label>分子量</label><input type="text" id="t_mw" value="50kDa"></div>
+      <div><label>内参蛋白名</label><input type="text" id="r_name" value="GAPDH"></div>
+      <div><label>内参分子量</label><input type="text" id="r_mw" value="36kDa"></div>
+      <div><label>分组（逗号分隔，顺序=泳道顺序）</label><input type="text" id="groups" value="con,mod" class="span2"></div>
+      <div><label>重复次数</label><input type="number" id="repeats" value="3" min="1" max="10"></div>
+      <div><label>输出目录（本机路径）</label><input type="text" id="out_dir" value="" class="span4"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>4. 输出内容</h2>
+    <div class="opts">
+      <label><input type="checkbox" id="opt_prism" checked> Prism 工程 (.pzfx)</label>
+      <label><input type="checkbox" id="opt_detail"> 明细附页</label>
+    </div>
+    <div class="actions">
+      <button class="primary" id="btn-run">开始生成</button>
+      <button id="btn-open">打开输出目录</button>
+      <span class="hint" id="hint">首次运行约 5~10 秒</span>
+    </div>
+    <div class="bar" id="bar"><i></i></div>
+    <div class="status" id="status"></div>
+  </div>
+
+  <div class="card hidden" id="result">
+    <h2>结果 <span id="result-sub"></span></h2>
+    <div class="files" id="files"></div>
+    <details><summary>查看运行日志</summary><pre id="log"></pre></details>
+  </div>
+
+  <footer>本地运行，只监听 127.0.0.1；关闭黑色命令行窗口即停止服务。</footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { target: [], reference: [] };
+const roi = { entries: [], active: -1, sel: -1, view: { fit: 1 } };
+
+// ---------- 记忆参数 ----------
+const KEYS = ["t_name","t_mw","r_name","r_mw","groups","repeats","out_dir"];
+KEYS.forEach(k => {
+  const v = localStorage.getItem("wb_" + k);
+  if (v !== null && $(k)) $(k).value = v;
+});
+KEYS.forEach(k => $(k) && $(k).addEventListener("change", () => localStorage.setItem("wb_" + k, $(k).value)));
+
+$("opt_prism").checked = localStorage.getItem("wb_prism") !== "0";
+$("opt_detail").checked = localStorage.getItem("wb_detail") === "1";
+$("opt_prism").addEventListener("change", e => localStorage.setItem("wb_prism", e.target.checked ? "1" : "0"));
+$("opt_detail").addEventListener("change", e => localStorage.setItem("wb_detail", e.target.checked ? "1" : "0"));
+
+// ---------- 参数换算 ----------
+function groupList(){ return $("groups").value.split(",").map(s => s.trim()).filter(Boolean); }
+function repeats(){ return Math.max(1, parseInt($("repeats").value, 10) || 1); }
+function expectedTotal(){ return groupList().length * repeats(); }
+function perImage(side){
+  const n = state[side].length || 1;
+  return Math.max(1, Math.round(expectedTotal() / n));
+}
+
+// ---------- 选图 ----------
+function bind(key, dropId, inputId, nameId) {
+  const drop = $(dropId), input = $(inputId);
+  drop.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => { if (input.files.length) setFiles(key, input.files); });
+  ["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => {
+    e.preventDefault(); drop.classList.add("over");
+  }));
+  ["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => {
+    e.preventDefault(); drop.classList.remove("over");
+  }));
+  drop.addEventListener("drop", e => {
+    if (e.dataTransfer.files.length) setFiles(key, e.dataTransfer.files);
+  });
+}
+function setFiles(key, fileList) {
+  const files = Array.from(fileList);
+  state[key] = files;
+  const drop = key === "target" ? $("drop-t") : $("drop-r");
+  const name = key === "target" ? $("name-t") : $("name-r");
+  drop.classList.add("has");
+  const total = files.reduce((a, f) => a + f.size, 0);
+  const head = files.length > 1 ? files.length + " 张：" + files.map(f => f.name).join("、")
+                                : files[0].name;
+  name.textContent = head + "  (" + (total/1048576).toFixed(1) + " MB)";
+  detectSide(key);
+}
+bind("target", "drop-t", "file-t", "name-t");
+bind("reference", "drop-r", "file-r", "name-r");
+
+// ---------- 工具 ----------
+function readB64(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(",")[1] || "");
+    fr.onerror = reject;
+    fr.readAsDataURL(file);
+  });
+}
+function fmtSize(n) {
+  if (n > 1048576) return (n/1048576).toFixed(1) + " MB";
+  if (n > 1024) return (n/1024).toFixed(0) + " KB";
+  return n + " B";
+}
+function setStatus(text, cls) {
+  const el = $("status");
+  el.textContent = text || "";
+  el.className = "status " + (cls || "");
+}
+
+// ---------- 条带识别 ----------
+async function detectSide(side) {
+  if (!state[side].length) return;
+  roi.entries = roi.entries.filter(e => e.side !== side);
+  const files = state[side];
+  const per = perImage(side);
+  $("roi-head").textContent = "正在识别…";
+  for (let i = 0; i < files.length; i++) {
+    try {
+      const b64 = await readB64(files[i]);
+      const res = await fetch("/api/detect", {
+        method: "POST",
+        body: JSON.stringify({ image: { name: files[i].name, b64: b64 }, expected: per })
+      });
+      const d = await res.json();
+      if (!d.ok) { setStatus((files[i].name || "") + " 识别失败：" + (d.error || ""), "err"); continue; }
+      const imgEl = new Image();
+      imgEl.src = "data:image/png;base64," + d.png;
+      roi.entries.push({
+        side, idx: i, name: files[i].name, imgEl,
+        origin: d.origin, scale: d.scale, crop_w: d.crop_w, crop_h: d.crop_h,
+        img_w: d.img_w, img_h: d.img_h, row: d.row, band_h: d.band_h,
+        markers: d.markers, tilt: d.tilt, expected: d.expected,
+        snr: d.snr || [],
+        rois: d.rois.map(r => r.slice()),
+        auto: d.rois.map(r => r.slice())
+      });
+    } catch (err) {
+      setStatus("识别请求失败：" + err, "err");
+    }
+  }
+  orderEntries();
+  roi.active = roi.entries.length ? 0 : -1;
+  roi.sel = -1;
+  renderTabs(); draw();
+}
+
+function orderEntries() {
+  const rank = { target: 0, reference: 1 };
+  roi.entries.sort((a, b) => (rank[a.side] - rank[b.side]) || (a.idx - b.idx));
+}
+
+function renderTabs() {
+  const box = $("roi-tabs");
+  box.innerHTML = "";
+  roi.entries.forEach((e, i) => {
+    const b = document.createElement("button");
+    b.className = "tab" + (i === roi.active ? " on" : "");
+    const label = (e.side === "target" ? "目标" : "内参") + (state[e.side].length > 1 ? (e.idx + 1) : "");
+    const ok = e.rois.length === (e.expected || e.rois.length);
+    b.innerHTML = `<b>${label}</b> ${ok ? "" : "⚠"} ${e.rois.length} 框`;
+    b.onclick = () => { roi.active = i; roi.sel = -1; renderTabs(); draw(); };
+    box.appendChild(b);
+  });
+  $("roi-head").textContent = roi.entries.length
+    ? "识别完请核对，框没对准的地方直接拖" : "选好图片后会自动识别条带";
+}
+
+function entry() { return roi.active >= 0 ? roi.entries[roi.active] : null; }
+
+function draw() {
+  const e = entry();
+  const cv = $("roi-canvas"), empty = $("roi-empty"), stage = $("roi-stage");
+  if (!e) {
+    cv.classList.add("hidden"); empty.classList.remove("hidden");
+    $("roi-info").textContent = "";
+    return;
+  }
+  empty.classList.add("hidden");
+  cv.classList.remove("hidden");
+
+  const w = e.crop_w * e.scale, h = e.crop_h * e.scale;
+  const maxW = Math.max(320, stage.clientWidth - 14);
+  const maxH = Math.max(240, Math.round(window.innerHeight * 0.62));
+  const fit = Math.min(1, maxW / w, maxH / h);
+  roi.view.fit = fit;
+
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.style.width = Math.round(w * fit) + "px";
+  cv.style.height = Math.round(h * fit) + "px";
+  cv.width = Math.round(w * fit * dpr);
+  cv.height = Math.round(h * fit * dpr);
+
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr * fit, 0, 0, dpr * fit, 0, 0);
+  ctx.fillStyle = "#0b0f16";
+  ctx.fillRect(0, 0, w, h);
+  if (e.imgEl && e.imgEl.complete && e.imgEl.naturalWidth) {
+    ctx.drawImage(e.imgEl, 0, 0, w, h);
+  }
+
+  const fs = Math.max(11, Math.min(16, w / 45));
+  ctx.font = `600 ${fs}px "Segoe UI","Microsoft YaHei",sans-serif`;
+  e.rois.forEach((r, i) => {
+    const x = (r[0] - e.origin[0]) * e.scale;
+    const y = (r[1] - e.origin[1]) * e.scale;
+    const bw = r[2] * e.scale, bh = r[3] * e.scale;
+    const on = i === roi.sel;
+    ctx.lineWidth = on ? 2.6 : 2;
+    ctx.strokeStyle = on ? "#f59e0b" : "rgba(240,40,40,.95)";
+    ctx.strokeRect(x, y, bw, bh);
+    if (on) {
+      ctx.fillStyle = "rgba(245,158,11,.16)";
+      ctx.fillRect(x, y, bw, bh);
+    }
+    const tag = String(i + 1);
+    const tw = ctx.measureText(tag).width + 8;
+    const v = e.snr[i];
+    // 编号底色 = 这条带的信噪比：绿=有信号、黄=偏弱、红=基本是空的（该重点看）
+    let bg = "rgba(220,30,30,.92)";
+    if (v != null) bg = v >= 20 ? "rgba(22,163,74,.95)" : (v >= 8 ? "rgba(217,119,6,.95)" : "rgba(220,38,38,.95)");
+    ctx.fillStyle = on ? "#f59e0b" : bg;
+    ctx.fillRect(x, Math.max(0, y - fs - 4), tw, fs + 4);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(tag, x + 4, Math.max(fs, y - 6));
+  });
+
+  const mismatch = e.rois.length !== (e.expected || e.rois.length);
+  const weak = (e.snr || []).filter(v => v != null && v < 8).length;
+  $("roi-info").textContent =
+    `${e.rois.length}/${e.expected || "?"} 框 · 行 y=${e.row} · 条带高 ${e.band_h}px` +
+    ` · 倾斜 ${e.tilt == null ? "-" : e.tilt + "°"}` +
+    (e.markers ? ` · 已剔除 marker ${e.markers} 条` : "") +
+    (weak ? ` · ${weak} 个弱/空框（红色编号）` : "");
+  $("roi-info").style.color = mismatch ? "#b45309" : "";
+}
+
+// ---------- 交互 ----------
+function canvasXY(ev) {
+  const e = entry(), cv = $("roi-canvas");
+  const rect = cv.getBoundingClientRect();
+  const fit = roi.view.fit || 1;
+  return {
+    x: (ev.clientX - rect.left) / fit / e.scale + e.origin[0],
+    y: (ev.clientY - rect.top) / fit / e.scale + e.origin[1]
+  };
+}
+
+let drag = null;
+
+function hitTest(e, x, y) {
+  const tol = 7 / (roi.view.fit * e.scale);
+  for (let i = e.rois.length - 1; i >= 0; i--) {
+    const [rx, ry, rw, rh] = e.rois[i];
+    const nearL = Math.abs(x - rx) <= tol, nearR = Math.abs(x - (rx + rw)) <= tol;
+    const nearT = Math.abs(y - ry) <= tol, nearB = Math.abs(y - (ry + rh)) <= tol;
+    const inside = x >= rx - tol && x <= rx + rw + tol && y >= ry - tol && y <= ry + rh + tol;
+    if (!inside) continue;
+    const edges = { l: nearL && x < rx + rw / 2, r: nearR && x > rx + rw / 2,
+                    t: nearT && y < ry + rh / 2, b: nearB && y > ry + rh / 2 };
+    const resizing = edges.l || edges.r || edges.t || edges.b;
+    return { i, mode: resizing ? "resize" : "move", edges };
+  }
+  return null;
+}
+
+const cv = $("roi-canvas");
+cv.addEventListener("pointerdown", ev => {
+  const e = entry();
+  if (!e) return;
+  ev.preventDefault();
+  const { x, y } = canvasXY(ev);
+  const hit = hitTest(e, x, y);
+  if (!hit) { roi.sel = -1; draw(); return; }
+  roi.sel = hit.i;
+  const [rx, ry, rw, rh] = e.rois[hit.i];
+  drag = { i: hit.i, mode: hit.mode, edges: hit.edges, start: [x, y], box: [rx, ry, rw, rh] };
+  try { cv.setPointerCapture(ev.pointerId); } catch (_) {}
+  draw();
+});
+
+cv.addEventListener("pointermove", ev => {
+  const e = entry();
+  if (!e) return;
+  if (!drag) {
+    const { x, y } = canvasXY(ev);
+    const hit = hitTest(e, x, y);
+    cv.style.cursor = !hit ? "crosshair" : (hit.mode === "move" ? "move" : "nwse-resize");
+    return;
+  }
+  const { x, y } = canvasXY(ev);
+  const dx = x - drag.start[0], dy = y - drag.start[1];
+  const [bx, by, bw, bh] = drag.box;
+  let r = e.rois[drag.i];
+  if (drag.mode === "move") {
+    r[0] = Math.round(bx + dx); r[1] = Math.round(by + dy);
+  } else {
+    let x0 = bx, y0 = by, x1 = bx + bw, y1 = by + bh;
+    if (drag.edges.l) x0 = bx + dx;
+    if (drag.edges.r) x1 = bx + bw + dx;
+    if (drag.edges.t) y0 = by + dy;
+    if (drag.edges.b) y1 = by + bh + dy;
+    if (x1 - x0 >= 6) { r[0] = Math.round(x0); r[2] = Math.round(x1 - x0); }
+    if (y1 - y0 >= 6) { r[1] = Math.round(y0); r[3] = Math.round(y1 - y0); }
+  }
+  r[0] = Math.max(0, Math.min(r[0], e.img_w - r[2]));
+  r[1] = Math.max(0, Math.min(r[1], e.img_h - r[3]));
+  draw();
+});
+
+cv.addEventListener("pointerup", ev => {
+  drag = null;
+  try { cv.releasePointerCapture(ev.pointerId); } catch (_) {}
+  renderTabs();
+});
+
+cv.addEventListener("dblclick", ev => {
+  const e = entry();
+  if (!e) return;
+  const { x, y } = canvasXY(ev);
+  const hit = hitTest(e, x, y);
+  if (!hit) return;
+  e.rois.splice(hit.i, 1);
+  roi.sel = -1;
+  draw(); renderTabs();
+});
+
+document.addEventListener("keydown", ev => {
+  const e = entry();
+  if (!e || roi.sel < 0) return;
+  if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(ev.key)) return;
+  ev.preventDefault();
+  const step = ev.shiftKey ? 10 : 1;
+  const r = e.rois[roi.sel];
+  if (ev.key === "ArrowLeft") r[0] -= step;
+  if (ev.key === "ArrowRight") r[0] += step;
+  if (ev.key === "ArrowUp") r[1] -= step;
+  if (ev.key === "ArrowDown") r[1] += step;
+  draw();
+});
+
+// ---------- 工具栏 ----------
+$("btn-redetect").onclick = async () => {
+  if (!state.target.length && !state.reference.length) return;
+  roi.entries = [];
+  if (state.target.length) await detectSide("target");
+  if (state.reference.length) await detectSide("reference");
+  roi.active = roi.entries.length ? 0 : -1;
+  roi.sel = -1; renderTabs(); draw();
+};
+
+$("btn-add").onclick = () => {
+  const e = entry();
+  if (!e) return;
+  const last = e.rois[e.rois.length - 1];
+  const w = last ? last[2] : Math.round(Math.min(e.crop_w * 0.08, 200));
+  const h = last ? last[3] : Math.round(Math.max(10, e.band_h * 1.8));
+  const x = last ? last[0] + last[2] : Math.round(e.origin[0] + e.crop_w / 2);
+  const y = last ? last[1] : Math.round(e.row - h / 2);
+  e.rois.push([Math.round(x), Math.round(y), Math.round(w), Math.round(h)]);
+  roi.sel = e.rois.length - 1;
+  draw(); renderTabs();
+};
+
+$("btn-del").onclick = () => {
+  const e = entry();
+  if (!e || roi.sel < 0) return;
+  e.rois.splice(roi.sel, 1);
+  roi.sel = -1;
+  draw(); renderTabs();
+};
+
+$("btn-avg").onclick = () => {
+  const e = entry();
+  if (!e || e.rois.length < 2) return;
+  const sorted = e.rois.slice().sort((a, b) => a[0] - b[0]);
+  const n = sorted.length;
+  const x0 = sorted[0][0], x1 = sorted[n - 1][0];
+  const y0 = sorted[0][1], y1 = sorted[n - 1][1];
+  const w = Math.round(sorted.reduce((s, r) => s + r[2], 0) / n);
+  const h = Math.round(sorted.reduce((s, r) => s + r[3], 0) / n);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0 : i / (n - 1);
+    const cx = x0 + (x1 - x0) * t + (w / 2 - sorted[0][2] / 2);
+    const cy = y0 + (y1 - y0) * t + (h / 2 - sorted[0][3] / 2);
+    out.push([Math.round(cx), Math.round(cy), w, h]);
+  }
+  e.rois = out;
+  roi.sel = -1;
+  draw(); renderTabs();
+};
+
+$("btn-same").onclick = () => {
+  const e = entry();
+  if (!e || !e.rois.length) return;
+  const n = e.rois.length;
+  const w = Math.round(e.rois.reduce((s, r) => s + r[2], 0) / n);
+  const h = Math.round(e.rois.reduce((s, r) => s + r[3], 0) / n);
+  e.rois = e.rois.map(r => {
+    const cx = r[0] + r[2] / 2, cy = r[1] + r[3] / 2;
+    return [Math.round(cx - w / 2), Math.round(cy - h / 2), w, h];
+  });
+  draw();
+};
+
+$("btn-reset").onclick = () => {
+  const e = entry();
+  if (!e) return;
+  e.rois = e.auto.map(r => r.slice());
+  roi.sel = -1;
+  draw(); renderTabs();
+};
+
+["groups", "repeats"].forEach(k => $(k).addEventListener("change", () => {
+  // 期望框数变了，提示重新识别
+  if (roi.entries.length) renderTabs();
+}));
+
+// ---------- 运行 ----------
+function collectRois() {
+  const out = { target: {}, reference: {} };
+  const per = { target: perImage("target"), reference: perImage("reference") };
+  for (const e of roi.entries) {
+    const base = e.idx * per[e.side];
+    e.rois.forEach((r, i) => {
+      out[e.side][String(base + i)] = { x: r[0], y: r[1], w: r[2], h: r[3] };
+    });
+  }
+  return out;
+}
+
+$("btn-run").addEventListener("click", async () => {
+  if (!state.target.length || !state.reference.length) {
+    setStatus("请先选择目标蛋白图和内参蛋白图", "err");
+    return;
+  }
+  // 框数校验
+  for (const e of roi.entries) {
+    const want = e.expected || perImage(e.side);
+    if (e.rois.length !== want) {
+      setStatus(`${e.name}：现在有 ${e.rois.length} 个框，需要 ${want} 个（分组数 × 重复次数 ÷ 图数）。` +
+                `请删掉多余的框或补上缺的，也可以改分组/重复次数后点“重新识别”。`, "err");
+      roi.active = roi.entries.indexOf(e); renderTabs(); draw();
+      return;
+    }
+  }
+
+  const btn = $("btn-run");
+  btn.disabled = true; $("bar").classList.add("on");
+  setStatus("正在计算，请稍候…", "warn");
+  $("result").classList.add("hidden");
+
+  try {
+    const pack = async (arr) => Promise.all(arr.map(async f => ({ name: f.name, b64: await readB64(f) })));
+    const payload = {
+      target: await pack(state.target),
+      reference: await pack(state.reference),
+      params: {
+        target_name: $("t_name").value, target_mw: $("t_mw").value,
+        reference_name: $("r_name").value, ref_mw: $("r_mw").value,
+        groups: $("groups").value, repeats: repeats(),
+        out_dir: $("out_dir").value.trim(),
+        no_prism: !$("opt_prism").checked, detail: $("opt_detail").checked,
+        rois: roi.entries.length ? collectRois() : {}
+      }
+    };
+    const res = await fetch("/api/run", { method: "POST", body: JSON.stringify(payload) });
+    const data = await res.json();
+    renderResult(data);
+  } catch (err) {
+    setStatus("请求失败：" + err, "err");
+  } finally {
+    btn.disabled = false; $("bar").classList.remove("on");
+  }
+});
+
+function renderResult(data) {
+  $("log").textContent = data.log || data.error || "";
+  if (!data.ok) {
+    setStatus(data.error || "生成失败", "err");
+    $("result").classList.remove("hidden");
+    return;
+  }
+  const files = data.files || [];
+  const box = $("files");
+  box.innerHTML = "";
+  files.forEach(f => {
+    const ext = (f.name.split(".").pop() || "").toUpperCase();
+    const a = document.createElement("a");
+    a.className = "file" + (f.name.endsWith(".xlsx") ? " main" : "");
+    a.href = "/files/" + encodeURIComponent(f.name);
+    a.setAttribute("download", f.name);
+    a.innerHTML = `<span class="ic">${ext.slice(0,4)}</span>
+      <span><span class="nm">${f.name}</span><br><span class="sz">${fmtSize(f.size)}</span></span>`;
+    box.appendChild(a);
+  });
+  $("result").classList.remove("hidden");
+  $("result-sub").textContent = data.out_dir ? "已保存到 " + data.out_dir : "";
+  setStatus("完成，点击上面文件下载", "ok");
+  $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+$("btn-open").addEventListener("click", async () => {
+  await fetch("/api/open", { method: "POST", body: JSON.stringify({ out_dir: $("out_dir").value.trim() }) });
+});
+
+window.addEventListener("resize", () => { if (entry()) draw(); });
+
+// 输出目录默认值
+fetch("/api/info").then(r => r.json()).then(d => {
+  if (!$("out_dir").value) $("out_dir").value = d.out_dir;
+  $("ver").textContent = "v" + d.version + " · ImageJ 算法";
+}).catch(() => {});
+</script>
+</body>
+</html>

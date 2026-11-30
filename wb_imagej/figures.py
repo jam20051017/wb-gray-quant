@@ -1,0 +1,390 @@
+"""报告配图：
+1. 条带拼图（膜上条带的展示图，带 con/mod、蛋白名、分子量标注）
+2. 柱状图（各组比值的 mean ± SD + 散点 + 显著性标记，GraphPad 风格）
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PIL import Image as PILImage, ImageDraw, ImageFont
+from scipy import ndimage as ndi
+from scipy import stats as sstats
+
+from .quant import ImageResult
+
+
+# --------------------------------------------------------------------------- #
+def _mw_text(mw: str) -> str:
+    """50kDa → 50 kD（与厂家截图一致）。"""
+    if not mw:
+        return ""
+    t = str(mw).strip()
+    low = t.lower()
+    if low.endswith("kda"):
+        return f"{t[:-3].strip()} kD"
+    return t
+
+
+# --------------------------------------------------------------------------- #
+def _font(size: int, serif: bool = True, cjk: bool = False, bold: bool = False):
+    if cjk:
+        names = ("msyhbd.ttc", "msyh.ttc", "simhei.ttf", "simsun.ttc") if bold else                 ("msyh.ttc", "simhei.ttf", "simsun.ttc")
+    elif serif:
+        names = ("timesbd.ttf", "times.ttf") if bold else ("times.ttf", "timesbd.ttf")
+    else:
+        names = ("arialbd.ttf", "arial.ttf") if bold else ("arial.ttf", "arialbd.ttf")
+    for n in names:
+        try:
+            return ImageFont.truetype(n, size)
+        except Exception:
+            continue
+    try:
+        return ImageFont.truetype("msyh.ttc", size)
+    except Exception:
+        return ImageFont.load_default()
+
+
+def _crop_band(res: ImageResult, repeat: int, group: str, aspect: float) -> np.ndarray:
+    """按 ROI 中心取一块宽高比 = aspect 的膜区域（宽度受相邻泳道间距限制）。"""
+    b = res.by_group()[(repeat, group)]
+    img = res.images[b.image_index]
+    det = res.detections[b.image_index]
+    r = b.roi
+    cx0 = r.x + r.w / 2.0
+    dists = [abs(l.x - cx0) for l in det.lanes if abs(l.x - cx0) > 1]
+    half = r.w * 0.65
+    if dists:
+        half = min(half, min(dists) * 0.5)
+    w = int(round(max(half * 2, r.w * 0.9)))
+    h = int(round(w / max(aspect, 1e-6)))
+    cx, cy = r.x + r.w / 2.0, r.y + r.h / 2.0
+    x0, y0 = int(round(cx - w / 2)), int(round(cy - h / 2))
+    x0 = max(0, min(x0, img.width - w))
+    y0 = max(0, min(y0, img.height - h))
+    return img.data[y0:y0 + h, x0:x0 + w].astype(np.float64)
+
+
+def band_panel(target: ImageResult, reference: ImageResult,
+               target_name: str, reference_name: str,
+               groups: list[str], repeat: int,
+               out_path: str | Path,
+               target_mw: str = "", ref_mw: str = "") -> Path:
+    """条带展示图：完全照厂家截图排版。
+
+    白页 + 灰色膜片（膜面≈80 灰、条带压到近黑）+ 顶部 con/mod、左侧蛋白名、右侧分子量，
+    版式按截图的 432×179 等比例放大 3 倍绘制。
+    """
+    k = 3
+    W, H = 432 * k, 179 * k
+    tile_w, tile_h = 88 * k, 48 * k
+    aspect = tile_w / tile_h
+    col_x = [116 * k, 204 * k]
+    row_y = [58 * k, 126 * k]
+    rows = [(target_name, target, _mw_text(target_mw)),
+            (reference_name, reference, _mw_text(ref_mw))]
+
+    # 每张膜独立标定：膜面 → 80 灰，条带最暗处 → 0
+    def levels(ref: ImageResult, idx: int = 0) -> tuple[float, float]:
+        m = ref.detections[idx].band_rect
+        a = ref.images[idx].data[m.y:m.y2, m.x:m.x2].astype(np.float64)
+        lo = float(np.percentile(a, 0.3))
+        hi = float(np.percentile(a, 60))
+        return lo, max(hi, lo + 1.0)
+
+    def tile(arr: np.ndarray, ref: ImageResult, idx: int = 0) -> PILImage.Image:
+        lo, hi = levels(ref, idx)
+        arr = ndi.median_filter(arr, size=3)                 # 去胶片颗粒
+        # 抹平膜面亮度不均（大窗口均值当局部膜面亮度），再线性压到 0..80 灰
+        k = max(9, int(min(arr.shape) / 2) | 1)
+        bg = ndi.uniform_filter(arr, size=k)
+        arr = arr * (hi / np.maximum(bg, 1e-6))
+        arr = np.clip((arr - lo) * 80.0 / (hi - lo), 0, 80)
+        return PILImage.fromarray(arr.astype(np.uint8)).convert("RGB").resize(
+            (tile_w, tile_h), PILImage.LANCZOS)
+
+    canvas = PILImage.new("RGB", (W, H), "white")
+    dr = ImageDraw.Draw(canvas)
+
+    f_top = _font(int(15 * k))
+    f_side = _font(int(19 * k))
+
+    # 顶部 con / mod
+    for j, g in enumerate(groups):
+        tw = dr.textlength(g, font=f_top)
+        dr.text((col_x[j] + (tile_w - tw) / 2, int(20 * k)), g, fill="black", font=f_top)
+
+    for i, (name, res, mw) in enumerate(rows):
+        y = row_y[i]
+        # 左侧蛋白名（右对齐）
+        tw = dr.textlength(name, font=f_side)
+        dr.text((int(108 * k) - tw, y + tile_h / 2 - 11 * k), name, fill="black", font=f_side)
+        # 右侧分子量（左对齐）
+        if mw:
+            dr.text((int(336 * k), y + tile_h / 2 - 11 * k), mw, fill="black", font=f_side)
+        # 条带片
+        for j, g in enumerate(groups):
+            b = res.by_group()[(repeat, g)]
+            canvas.paste(tile(_crop_band(res, repeat, g, aspect), res, b.image_index),
+                         (col_x[j], y))
+
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out, dpi=(300, 300))
+    return out
+
+
+# --------------------------------------------------------------------------- #
+def _stars(p: float) -> str:
+    if p < 0.001:
+        return "***"
+    if p < 0.01:
+        return "**"
+    if p < 0.05:
+        return "*"
+    return "ns"
+
+
+def _nice_step(ymax: float) -> float:
+    for step in (0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0):
+        if ymax / step <= 7.0:
+            return step
+    return 20.0
+
+
+def _fmt_tick(v: float, step: float) -> str:
+    if step >= 1:
+        return f"{v:.0f}"
+    dec = max(1, len(f"{step:.6f}".rstrip("0").split(".")[1]))
+    return f"{v:.{dec}f}"
+
+
+def bar_chart(ratio: dict, groups: list[str], repeats: int,
+              target_name: str, reference_name: str,
+              out_path: str | Path, dpi: int = 300, show_points: bool = False,
+              engine: str = "pil") -> Path:
+    """各组比值的柱状图：柱=mean，误差线=±SD，组间标显著性（GraphPad Prism 风格）。
+
+    默认用 PIL 直接绘制（不依赖 matplotlib，任何环境都出得来图）；
+    engine="mpl" 时改用 matplotlib 渲染。
+    """
+    if engine == "mpl":
+        try:
+            return _bar_chart_mpl(ratio, groups, repeats, target_name,
+                                  out_path, dpi, show_points)
+        except Exception:
+            pass                      # 退回 PIL
+    return _bar_chart_pil(ratio, groups, repeats, target_name, out_path, show_points)
+
+
+# --------------------------------------------------------------------------- #
+def _bar_chart_pil(ratio: dict, groups: list[str], repeats: int,
+                   target_name: str, out_path: str | Path,
+                   show_points: bool = False) -> Path:
+    """按 Prism 默认版式逐像素绘制柱状图。
+
+    版面参数取自厂家 Prism 导出的样图（751×863）：Y 轴在 x=210、X 轴在 y=730、
+    刻度朝外 18px、轴线 6px、条形边框 7px……按 2 倍超采样绘制。
+    """
+    S = 2
+    W, H = 751, 863
+    AX_X, AX_Y = 210, 730          # 坐标轴原点
+    PLOT_R, PLOT_T = 690, 120      # 绘图区右/上边界
+    AX_W = 6                        # 轴线/刻度粗细
+    TICK = 18                       # 刻度长度
+
+    data = {g: np.array([ratio[(r, g)] for r in range(1, repeats + 1)], float)
+            for g in groups}
+    means = [float(np.nanmean(data[g])) for g in groups]
+    sds = [float(np.nanstd(data[g], ddof=1)) if repeats > 1 else 0.0 for g in groups]
+    top = max(m + s for m, s in zip(means, sds)) if means else 1.0
+
+    step = _nice_step(top * 1.18)
+    n_ticks = max(3, int(np.ceil(top * 1.18 / step)))
+    ymax = step * n_ticks
+
+    img = PILImage.new("RGB", (W * S, H * S), "white")
+    dr = ImageDraw.Draw(img)
+
+    f_tick = _font(40 * S, serif=False, bold=True)
+    f_xlab = _font(44 * S, serif=False, bold=True)
+    f_axis = _font(44 * S, serif=False, bold=True)
+    f_star = _font(62 * S, serif=False, bold=True)
+
+    plot_w = PLOT_R - AX_X
+    px = plot_w * 0.365                          # 组间距（照厂家样图量得）
+    first_cx = AX_X + (plot_w - px * (len(groups) - 1)) / 2
+    py = (AX_Y - PLOT_T) / ymax
+
+    def Y(v):
+        return (AX_Y - v * py) * S
+
+    def X(v):
+        return v * S
+
+    # ---- 坐标轴 ----
+    dr.rectangle([X(AX_X) - AX_W * S // 2, Y(ymax), X(AX_X) + AX_W * S // 2, Y(0)], fill="black")
+    dr.rectangle([X(AX_X) - AX_W * S // 2, Y(0) - AX_W * S // 2,
+                  X(PLOT_R), Y(0) + AX_W * S // 2], fill="black")
+
+    # ---- y 轴刻度 ----
+    for i in range(int(round(ymax / step)) + 1):
+        v = i * step
+        y = Y(v)
+        dr.rectangle([X(AX_X - TICK), y - AX_W * S // 2, X(AX_X), y + AX_W * S // 2], fill="black")
+        dr.text((X(AX_X - TICK - 8), y), _fmt_tick(v, step), font=f_tick,
+                fill="black", anchor="rm")
+
+    # ---- 柱子 + 误差线 ----
+    bar_w = px * 0.66
+    centers = []
+    for i, g in enumerate(groups):
+        cx = first_cx + px * i
+        centers.append(cx)
+        x0, x1 = cx - bar_w / 2, cx + bar_w / 2
+        fill = "black" if i == 0 else "#a0a0a0"
+        dr.rectangle([X(x0), Y(means[i]), X(x1), Y(0)], fill=fill,
+                     outline="black", width=int(7 * S))
+        if sds[i] > 0:
+            yt, yb = Y(means[i] + sds[i]), Y(means[i] - sds[i])
+            dr.rectangle([X(cx) - 3 * S, yt, X(cx) + 3 * S, yb], fill="black")
+            for yy in (yt, yb):
+                dr.rectangle([X(cx) - 30, yy - 3 * S, X(cx) + 30, yy + 3 * S], fill="black")
+        if show_points:
+            vals = data[g]
+            offs = np.linspace(-bar_w * 0.25, bar_w * 0.25, len(vals)) if len(vals) > 1 else [0]
+            for off, v in zip(offs, vals):
+                rr = 5 * S
+                dr.ellipse([X(cx + off) - rr, Y(v) - rr, X(cx + off) + rr, Y(v) + rr],
+                           fill="#2f2f2f", outline="white", width=1)
+        dr.text((X(cx), Y(0) + 26 * S), g, font=f_xlab, fill="black", anchor="ma")
+
+    # ---- 显著性括号 ----
+    if len(groups) >= 2 and repeats > 1:
+        try:
+            _, p = sstats.ttest_ind(data[groups[1]], data[groups[0]], equal_var=False)
+        except Exception:
+            p = 1.0
+        yb = Y(min(top * 1.14, ymax * 0.90))
+        leg = 45 * S
+        x1, x2 = X(centers[0]), X(centers[1])
+        dr.rectangle([x1 - 3 * S, yb, x1 + 3 * S, yb + leg], fill="black")
+        dr.rectangle([x2 - 3 * S, yb, x2 + 3 * S, yb + leg], fill="black")
+        dr.rectangle([x1 - 3 * S, yb - 3 * S, x2 + 3 * S, yb + 3 * S], fill="black")
+        dr.text(((x1 + x2) / 2, yb - 10 * S), _stars(p), font=f_star,
+                fill="black", anchor="ms")
+
+    # ---- y 轴标题（竖排） ----
+    label = f"{target_name} Relative protein expression"
+    tw = int(dr.textlength(label, font=f_axis))
+    tmp = PILImage.new("RGBA", (tw + 20 * S, 60 * S), (255, 255, 255, 0))
+    ImageDraw.Draw(tmp).text((10 * S, 6 * S), label, font=f_axis, fill="black")
+    rot = tmp.rotate(90, expand=True)
+    img.paste(rot, (X(28), int((Y(0) + Y(ymax)) / 2 - rot.height / 2)), rot)
+
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out, dpi=(300, 300))
+    return out
+
+
+# --------------------------------------------------------------------------- #
+def _bar_chart_mpl(ratio: dict, groups: list[str], repeats: int,
+                   target_name: str, out_path: str | Path,
+                   dpi: int = 300, show_points: bool = False) -> Path:
+    """matplotlib 版本（风格同上，供 --chart-engine mpl 使用）。"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plt.rcParams["font.family"] = "sans-serif"
+    plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
+    plt.rcParams["axes.linewidth"] = 2.2
+
+    data = {g: np.array([ratio[(r, g)] for r in range(1, repeats + 1)], float)
+            for g in groups}
+    means = [data[g].mean() for g in groups]
+    sds = [data[g].std(ddof=1) if repeats > 1 else 0.0 for g in groups]
+
+    fig, ax = plt.subplots(figsize=(2.9, 3.3), dpi=dpi)
+    xs = np.arange(len(groups))
+    colors = ["black"] + ["#9a9a9a"] * (len(groups) - 1)
+
+    for i, g in enumerate(groups):
+        ax.bar(xs[i], means[i], width=0.56, color=colors[i],
+               edgecolor="black", linewidth=2.0, zorder=2)
+        ax.errorbar(xs[i], means[i], yerr=sds[i], color="black",
+                    capsize=7, capthick=2.0, linewidth=2.0, zorder=3)
+        if show_points:
+            jitter = np.linspace(-0.12, 0.12, repeats) if repeats > 1 else [0]
+            ax.scatter(xs[i] + np.array(jitter), data[g], s=34, color="#2f2f2f",
+                       edgecolor="white", linewidth=0.6, zorder=4)
+
+    top = max((m + s) for m, s in zip(means, sds)) if means else 1.0
+    ymax = top * 1.55 if top > 0 else 1.0
+    ax.set_ylim(0, ymax)
+    ax.set_xlim(-0.6, len(groups) - 0.4)
+
+    if len(groups) >= 2 and repeats > 1:
+        _, p = sstats.ttest_ind(data[groups[1]], data[groups[0]], equal_var=False)
+        y = top * 1.12 if top > 0 else 1.0
+        h = ymax * 0.05
+        ax.plot([xs[0], xs[0], xs[1], xs[1]], [y, y + h, y + h, y], color="black", lw=2.0)
+        ax.text((xs[0] + xs[1]) / 2, y + h * 1.05, _stars(p),
+                ha="center", va="bottom", fontsize=15, fontweight="bold")
+
+    ax.set_xticks(xs)
+    ax.set_xticklabels(groups, fontsize=13, fontweight="bold")
+    ax.set_ylabel(f"{target_name} Relative protein expression",
+                  fontsize=13, fontweight="bold", labelpad=8)
+    ax.tick_params(axis="both", which="major", labelsize=11.5, width=2.2, length=6)
+    for lbl in ax.get_yticklabels():
+        lbl.set_fontweight("bold")
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    fig.tight_layout(pad=0.6)
+
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=dpi, facecolor="white")
+    plt.close(fig)
+    return out
+
+
+def chart_placeholder(out_path: str | Path, target_name: str = "",
+                      prism_name: str = "") -> Path:
+    """Prism 出图前的占位框：白底 + 虚线框 + 提示文字（尺寸同 Prism 导出的图）。"""
+    W, H = 751, 863
+    img = PILImage.new("RGB", (W, H), "white")
+    dr = ImageDraw.Draw(img)
+    step = 14
+    for x in range(0, W, step * 2):
+        dr.line([(x, 24), (min(x + step, W - 24), 24)], fill=(170, 170, 170), width=2)
+        dr.line([(x, H - 24), (min(x + step, W - 24), H - 24)], fill=(170, 170, 170), width=2)
+    for y in range(24, H - 24, step * 2):
+        dr.line([(24, y), (24, min(y + step, H - 24))], fill=(170, 170, 170), width=2)
+        dr.line([(W - 24, y), (W - 24, min(y + step, H - 24))], fill=(170, 170, 170), width=2)
+
+    f1 = _font(30, cjk=True)
+    f2 = _font(22, cjk=True)
+    lines = [
+        ("请在此粘贴 Prism 导出图", f1, (90, 90, 90)),
+        (f"数据：{prism_name}" if prism_name else "", f2, (140, 140, 140)),
+        ("Prism 打开 → Create New Graph → Export", f2, (150, 150, 150)),
+    ]
+    y = H / 2 - 90
+    for text, font, color in lines:
+        if not text:
+            continue
+        try:
+            tw = dr.textlength(text, font=font)
+        except Exception:
+            tw = 0
+        dr.text(((W - tw) / 2, y), text, fill=color, font=font)
+        y += 46
+
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out, dpi=(300, 300))
+    return out
