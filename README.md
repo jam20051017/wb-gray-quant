@@ -76,6 +76,22 @@ python -m wb_imagej --config wb.json         # 按配置运行
 
 ---
 
+## 2b. 多个目标蛋白
+
+一张报告可以有多个目标蛋白（各自对同一个内参归一化）：
+
+* **网页版**：第 1 步里点「+ 加一个目标蛋白」，每个目标填名称/分子量/图片；第 2 步会按目标分标签页显示取样框。
+* **命令行**：`--target NAME=图片` 可重复，分子量用 `--target-mw NAME=50kDa`：
+
+```bash
+python -m wb_imagej   --target ETS1=D:/img/ETS1.tiff --target ZDHHC7=D:/img/ZDHHC7.tiff   --target-mw ETS1=50kDa --target-mw ZDHHC7=28kDa   --reference D:/img/GAPDH.tiff --ref-mw 36kDa   -o output/WB-结果分析.xlsx
+```
+
+* **配置文件**：`"targets": [{"name": "...", "image": "...", "condition": {...}}, ...]`（旧的单个 `"target"` 仍然可用）。
+
+表格里每个目标蛋白各占一行灰度值、一行比值、一行电泳条件；图（条带展示 + 柱状图）第 1 个蛋白放在表格右侧空白区，
+第 2 个起放在表格下方，每块 16 行。
+
 ## 3. 算法（逐步对照 ImageJ）
 
 ### 3.0 与厂家 SOP（`ImageJ灰度值分析步骤.doc`）逐条对照
@@ -209,7 +225,9 @@ RawIntDen  = Σ 像素值                          （8-bit 下与 IntDen 相等
 相对表达量 = 各组平均比值 / con 组平均比值
 ```
 
-报告 Sheet1 的比值单元格写成 `=B9/B10` 这样的公式，改灰度值时比值会自动重算。
+报告 Sheet1 的比值单元格写成 `=B9/B11` 这样的公式；**同时把计算结果写进单元格缓存**
+（`<v>` 节点），这样手机版 WPS / 在线预览 / Numbers 这些"不自动重算"的查看器也能看到正确数字，
+而 Excel/WPS 里改灰度值仍会自动重算。
 
 ---
 
@@ -342,7 +360,9 @@ marker 泳道与样品交错，也不会被当成样品。
 | `--rolling-radius` | `50` | 滚动球半径，与 SOP 一致 |
 | `--roi-shape` | `rect` | `rect` 矩形 / `ellipse` 椭圆（SOP 两种都提到） |
 | `--groups` / `--repeats` | `con,mod` / `3` | 分组顺序=泳道从左到右 |
-| `--target` / `--reference` | 各 1 张 | **可给多张**（重复写或逗号分隔），用于同一蛋白分在多张膜上 |
+| `--target` | 1 张 | `--target 图.tif` 单目标；`--target NAME=图.tif` 可重复给多个目标蛋白 |
+| `--target-mw` | 空 | `--target-mw 50kDa`（单目标）或 `--target-mw NAME=50kDa`（多目标） |
+| `--reference` | 1 张 | **可给多张**（重复写或逗号分隔），用于同一蛋白分在多张膜上 |
 | `--roi-fit` | `global` | `global` 同尺寸框；`band` 每条带按自身大小 |
 | `--rois` | 无 | 手工取样框 JSON：`{"target":{"0":{"x":..,"y":..,"w":..,"h":..}}, "reference":{...}}`；给全了就跳过自动识别 |
 | `--target-band-row` / `--ref-band-row` | 自动 | 手工指定条带行 |

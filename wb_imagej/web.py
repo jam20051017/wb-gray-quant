@@ -198,12 +198,31 @@ class Handler(BaseHTTPRequestHandler):
     def _run(self, payload: dict):
         from . import cli
 
-        t_raw = payload.get("target")
-        r_raw = payload.get("reference")
-        t_list = t_raw if isinstance(t_raw, list) else [t_raw or {}]
-        r_list = r_raw if isinstance(r_raw, list) else [r_raw or {}]
-        if not any(x.get("b64") for x in t_list) or not any(x.get("b64") for x in r_list):
-            return self._json({"ok": False, "error": "请先选择两张图片"}, 400)
+        # 新格式：targets=[{name, mw, images:[{name,b64}]}, ...]
+        # 旧格式：target=[{name,b64}, ...] + params.target_name / target_mw
+        def _norm_side(raw, fallback_name):
+            if isinstance(raw, dict) and "images" in raw:
+                imgs = raw.get("images") or []
+                return {"name": raw.get("name") or fallback_name,
+                        "mw": raw.get("mw") or raw.get("target_mw") or "",
+                        "images": [x for x in imgs if x.get("b64")]}
+            imgs = raw if isinstance(raw, list) else [raw or {}]
+            imgs = [x for x in imgs if x.get("b64")]
+            return {"name": fallback_name, "mw": "", "images": imgs}
+
+        params = payload.get("params") or {}
+        if payload.get("targets"):
+            t_sides = [_norm_side(x, f"Target{i + 1}")
+                       for i, x in enumerate(payload["targets"])]
+        else:
+            t_sides = [_norm_side(payload.get("target"),
+                                  (params.get("target_name") or "Target").strip())]
+        r_side = _norm_side(payload.get("reference"),
+                            (params.get("reference_name") or "Reference").strip())
+
+        t_sides = [t for t in t_sides if t["images"]]
+        if not t_sides or not r_side["images"]:
+            return self._json({"ok": False, "error": "请先选择目标蛋白图和内参蛋白图"}, 400)
 
         params = payload.get("params") or {}
         out_dir = Path(params.get("out_dir") or STATE["out_dir"]).expanduser()
@@ -222,20 +241,23 @@ class Handler(BaseHTTPRequestHandler):
                 p.write_bytes(base64.b64decode(item["b64"]))
                 return p
 
-            tp = [save(x, f"target{i}.tif") for i, x in enumerate(t_list)]
-            rp = [save(x, f"reference{i}.tif") for i, x in enumerate(r_list)]
+            rp = [save(x, f"reference{i}.tif") for i, x in enumerate(r_side["images"])]
 
             argv = [
-                "--target", ",".join(str(p) for p in tp),
                 "--reference", ",".join(str(p) for p in rp),
-                "--target-name", (params.get("target_name") or "Target").strip(),
-                "--reference-name", (params.get("reference_name") or "Reference").strip(),
-                "--target-mw", (params.get("target_mw") or "").strip(),
-                "--ref-mw", (params.get("ref_mw") or "").strip(),
+                "--reference-name", r_side["name"],
+                "--ref-mw", r_side.get("mw") or (params.get("ref_mw") or ""),
                 "--groups", (params.get("groups") or "con,mod").strip(),
                 "--repeats", str(params.get("repeats") or 3),
                 "-o", str(out_dir / "WB-结果分析_自动生成.xlsx"),
             ]
+            for i, side in enumerate(t_sides):
+                paths = [save(x, f"target{i}_{j}.tif") for j, x in enumerate(side["images"])]
+                argv += ["--target", f"{side['name']}=" + ",".join(str(p) for p in paths)]
+                if side.get("mw"):
+                    argv += ["--target-mw", f"{side['name']}={side['mw']}"]
+                elif params.get("target_mw") and len(t_sides) == 1:
+                    argv += ["--target-mw", str(params["target_mw"]).strip()]
             if params.get("detail"):
                 argv.append("--detail")
             if params.get("no_prism"):

@@ -28,37 +28,37 @@ if defined BUNDLED goto deps
 if exist "%~dp0.venv\Scripts\python.exe" goto deps
 
 echo  [2/3] Creating local environment ^(first run only, please wait^) ...
-%PY% -m venv "%~dp0.venv"
+"%PY%" %PYARG% -m venv "%~dp0.venv"
 if not exist "%~dp0.venv\Scripts\python.exe" goto deps
 set "PY=%~dp0.venv\Scripts\python.exe"
 
 :deps
-%PY% -c "import numpy, scipy, PIL, openpyxl" >nul 2>nul
+"%PY%" %PYARG% -c "import numpy, scipy, PIL, openpyxl" >nul 2>nul
 if not errorlevel 1 goto launch
 if defined BUNDLED goto bundledfail
 echo  [3/3] Installing dependencies ^(needs internet^) ...
-%PY% -m pip install --disable-pip-version-check -r "%~dp0requirements.txt"
-%PY% -c "import numpy, scipy, PIL, openpyxl" >nul 2>nul
+"%PY%" %PYARG% -m pip install --disable-pip-version-check -r "%~dp0requirements.txt"
+"%PY%" %PYARG% -c "import numpy, scipy, PIL, openpyxl" >nul 2>nul
 if errorlevel 1 goto depsfail
 
 :launch
-echo  Python: %PY%
+echo  Python: %PY% %PYARG%
 if not "%~1"=="" goto args
-%PY% -c "import tkinter" >nul 2>nul
+"%PY%" %PYARG% -c "import tkinter" >nul 2>nul
 if errorlevel 1 goto noweb2
 echo  Starting window ...
-%PY% -m wb_imagej.gui
+"%PY%" %PYARG% -m wb_imagej.gui
 if errorlevel 1 pause
 goto eof
 
 :noweb2
 echo  [note] This build has no Tk GUI, starting the browser version instead ...
-%PY% -m wb_imagej.web
+"%PY%" %PYARG% -m wb_imagej.web
 if errorlevel 1 pause
 goto eof
 
 :args
-%PY% -m wb_imagej %*
+"%PY%" %PYARG% -m wb_imagej %*
 if errorlevel 1 pause
 goto eof
 
@@ -66,7 +66,7 @@ goto eof
 echo.
 echo  [ERROR] Dependencies failed to install.
 echo          Check your network / proxy, or run manually:
-echo            %PY% -m pip install -r "%~dp0requirements.txt"
+echo            "%PY%" %PYARG% -m pip install -r "%~dp0requirements.txt"
 echo.
 pause
 exit /b 1
@@ -75,13 +75,14 @@ exit /b 1
 echo.
 echo  [ERROR] The bundled Python runtime could not load its libraries.
 echo          Usually caused by an incomplete unzip or antivirus blocking files.
-echo          Please re-extract the whole zip to an English path and try again.
+echo          Please re-extract the whole zip to a local folder (e.g. D:\WB) and try again.
 echo.
 pause
 exit /b 1
 
 :findpy
 set "PY="
+set "PYARG="
 if exist "%~dp0runtime\python.exe" set "PY=%~dp0runtime\python.exe"
 if defined PY set "BUNDLED=1"
 if defined PY goto :eof
@@ -90,7 +91,8 @@ if defined PY goto :eof
 if exist "%~dp0.venv\Scripts\python.exe" set "PY=%~dp0.venv\Scripts\python.exe"
 if defined PY goto :eof
 py -3 -c "import sys" >nul 2>nul
-if not errorlevel 1 set "PY=py -3"
+if not errorlevel 1 set "PY=py"
+if defined PY set "PYARG=-3"
 if defined PY goto :eof
 python -c "import sys" >nul 2>nul
 if not errorlevel 1 set "PY=python"

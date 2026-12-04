@@ -15,19 +15,24 @@
   ],
   "repeats": 3,
   "bit_mode": "imagej8",
-  "target": {
-    "name": "ETS1",
-    "image": "ETS1.tiff",
-    "band_row": null,
-    "rois": {},
-    "condition": {
-      "mw": "50kDa",
-      "gel": 0.1,
-      "stack_v": 80,
-      "sep_v": 120,
-      "transfer": "40min"
+  "bg_mode": "rolling",
+  "rolling_radius": 50,
+  "roi_shape": "rect",
+  "targets": [
+    {
+      "name": "ETS1",
+      "image": "ETS1.tiff",
+      "band_row": null,
+      "rois": {},
+      "condition": {
+        "mw": "50kDa",
+        "gel": 0.1,
+        "stack_v": 80,
+        "sep_v": 120,
+        "transfer": "40min"
+      }
     }
-  },
+  ],
   "reference": {
     "name": "GAPDH",
     "image": "GAPDH.tiff",

@@ -1,13 +1,20 @@
-"""生成与"WB-结果分析.xlsx"版式一致的报告工作簿。"""
+"""生成与"WB-结果分析.xlsx"版式一致的报告工作簿。
+
+支持**多个目标蛋白**（每个目标蛋白一行灰度值 + 一行比值 + 一行电泳条件），
+版式在单目标时与厂家模板逐行一致；多目标时把下方的"上样量/电泳条件"整体下移。
+"""
 
 from __future__ import annotations
 
+import re
+import zipfile
 from datetime import date
 from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.properties import PageSetupProperties
 
 from .quant import ImageResult
 
@@ -41,7 +48,6 @@ def _merge(ws, rng, value, **kw):
     first = rng.split(":")[0]
     cell = _style(ws[first], **kw)
     cell.value = value
-    # 合并区域的其余单元格也要套上边框
     if kw.get("border", True):
         for row in ws[rng]:
             for c in row:
@@ -49,77 +55,142 @@ def _merge(ws, rng, value, **kw):
     return cell
 
 
+def _inject_cache(path: Path, values: dict[tuple[int, int], float]) -> bool:
+    """把公式单元格的计算结果写进 <v>。
+
+    openpyxl 只会写出 `<f>`，不写缓存值；Excel 打开会自动重算，但一些查看器
+    （手机版 WPS、在线预览、Numbers）不重算，就会显示空白或同一个值。
+    这里把结果一并写进去，两种查看器都能看到正确数字。
+    """
+    if not values:
+        return True
+    tmp = path.with_name(path.stem + ".tmp" + path.suffix)
+    try:
+        with zipfile.ZipFile(path) as zin, \
+                zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "xl/worksheets/sheet1.xml":
+                    txt = data.decode("utf-8")
+                    for (r, c), v in values.items():
+                        ref = f"{get_column_letter(c)}{r}"
+                        # openpyxl 会写成 <f>..</f><v></v>，空的 <v> 要替换掉
+                        pat = re.compile(
+                            r'(<c r="%s"[^>]*>)(<f>[^<]*</f>)'
+                            r'(?:<v>[^<]*</v>|<v\s*/>)?(</c>)' % ref)
+                        txt = pat.sub(
+                            lambda m, _v=v: f"{m.group(1)}{m.group(2)}<v>{_v:.10g}</v>{m.group(3)}",
+                            txt, count=1)
+                    data = txt.encode("utf-8")
+                zout.writestr(item, data)
+        tmp.replace(path)
+        return True
+    except Exception:
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
+        return False
+
+
 def build_report(out_path: str | Path, *,
-                 target: ImageResult,
+                 targets: list[dict] | None = None,
                  reference: ImageResult,
-                 ratio: dict,
-                 target_name: str,
                  reference_name: str,
                  groups: list[str],
                  repeats: int,
                  meta: dict | None = None,
                  params: dict | None = None,
-                 stats: dict | None = None,
                  extra_sheets: bool = False,
-                 figures: dict | None = None) -> Path:
+                 figures: list[dict] | None = None,
+                 # —— 兼容旧调用（单目标）——
+                 target: ImageResult | None = None,
+                 ratio: dict | None = None,
+                 target_name: str = "",
+                 stats: dict | None = None) -> Path:
+    """targets: [{"name": str, "result": ImageResult, "ratio": dict, "stats": dict}, ...]"""
     meta = meta or {}
+    if targets is None:
+        if target is None:
+            raise ValueError("build_report 需要 targets（或旧的 target 参数）")
+        targets = [{"name": target_name, "result": target,
+                    "ratio": ratio or {}, "stats": stats or {}}]
+    figures = figures or []
+    k = len(targets)
+
     wb = Workbook()
     ws = wb.active
     ws.title = "Sheet1"
     ws.sheet_view.showGridLines = False
-    for k, v in COL_W.items():
-        ws.column_dimensions[k].width = v
-    ws.row_dimensions[1].height = 28.2
-    for r in (6, 7, 11, 12):
-        ws.row_dimensions[r].height = 25.8
-    for r in (8, 13):
-        ws.row_dimensions[r].height = 19.0
-    ws.row_dimensions[37].height = 43.2
+    ws.sheet_view.zoomScale = 85
 
-    ncol = 2 * repeats                      # con/mod × repeats
-    last_col = get_column_letter(1 + ncol)  # 1=A 标签列
+    ncol = len(groups) * repeats
+    last_col = get_column_letter(1 + ncol)
+    for i, letter in enumerate([get_column_letter(c) for c in range(1, 1 + ncol)],
+                              start=1):
+        ws.column_dimensions[letter].width = COL_W.get(letter, 12.5)
+
+    # ---------- 行布局（单目标时与厂家模板逐行一致） ----------
+    R_T1, R_H1, R_L1 = 6, 7, 8
+    r_gray0 = 9
+    r_ref = r_gray0 + k                     # 单目标 = 10
+    R_T2 = r_ref + 1                        # 11
+    R_H2, R_L2 = R_T2 + 1, R_T2 + 2         # 12, 13
+    r_ratio0 = R_L2 + 1                     # 14
+    r_ratio_last = r_ratio0 + k - 1
+    r_chart = r_ratio_last + 2              # 16
+    r_panel = r_ratio_last + 6              # 20
+    R_SAMPLE = max(31, r_chart + 15)        # 31
+    R_T3 = R_SAMPLE
+    R_T4 = R_SAMPLE + 5                     # 36
+    r_cond0 = R_T4 + 2                      # 38
+    r_cond_last = r_cond0 + k               # 39（含内参）
+
+    ws.row_dimensions[1].height = 28.2
+    for r in (R_T1, R_H1, R_H2):
+        ws.row_dimensions[r].height = 25.8
+    for r in (R_L1, R_L2):
+        ws.row_dimensions[r].height = 19.0
+    ws.row_dimensions[R_T4].height = 43.2
 
     # ---------- 抬头 ----------
-    _merge(ws, "A1:H1", "WB检测报告", size=22, bold=True, color=RED)
+    _merge(ws, f"A1:{last_col}1", "WB检测报告", size=22, bold=True, color=RED)
 
-    # r2
     _merge(ws, "A2:A2", "*客户姓名", bold=True, fill=FILL_LABEL)
     _merge(ws, "B2:C2", meta.get("客户姓名", ""), fill=FILL_DATA)
     _merge(ws, "D2:D2", "标本来源", bold=True, fill=FILL_LABEL)
     _merge(ws, "E2:E2", meta.get("标本来源", ""), fill=FILL_DATA)
     _merge(ws, "F2:F2", "标本类型", bold=True, fill=FILL_LABEL)
-    _merge(ws, "G2:H2", meta.get("标本类型", ""), fill=FILL_DATA)
+    _merge(ws, f"G2:{last_col}2", meta.get("标本类型", ""), fill=FILL_DATA)
 
-    # r3
     _merge(ws, "A3:A3", "*标本数量", bold=True, fill=FILL_LABEL)
     _merge(ws, "B3:C3", meta.get("标本数量", ""), fill=FILL_DATA)
     _merge(ws, "D3:D3", "*指标数量", bold=True, fill=FILL_LABEL)
-    _merge(ws, "E3:E3", meta.get("指标数量", 1), fill=FILL_DATA)
+    _merge(ws, "E3:E3", meta.get("指标数量", k + 1), fill=FILL_DATA)
     _merge(ws, "F3:F3", "报告日期", bold=True, fill=FILL_LABEL)
-    _merge(ws, "G3:H3", meta.get("报告日期") or date.today().strftime("%Y-%m-%d"), fill=FILL_DATA)
+    _merge(ws, f"G3:{last_col}3",
+           meta.get("报告日期") or date.today().strftime("%Y-%m-%d"), fill=FILL_DATA)
 
-    # r4 检测指标
+    names = [t["name"] for t in targets] + [reference_name]
     _merge(ws, "A4:A4", "*检测指标", bold=True, fill=FILL_LABEL)
-    _merge(ws, "B4:H4", meta.get("检测指标", f"{target_name}、{reference_name}"), fill=FILL_DATA)
+    _merge(ws, f"B4:{last_col}4",
+           meta.get("检测指标") or "、".join(names), fill=FILL_DATA)
 
-    # r5 说明
-    _merge(ws, "A5:H5",
+    _merge(ws, f"A5:{last_col}5",
            "*标本灰度值（以ImageJ软件取值。灰度值取值误差较大，以下数据仅供参考！）",
            size=11, bold=False, color=RED, align="left", fill=None)
 
     # ---------- 区块标题 ----------
-    def block_title(row, rng, text):
+    def block_title(row, text):
+        rng = f"A{row}:{last_col}{row}"
         ws.merge_cells(rng)
         c = ws[rng.split(":")[0]]
         c.value = text
         _style(c, size=20, bold=True, fill=FILL_DATA, border=False)
 
-    block_title(6, "A6:H6", "条带灰度值")
-
     ngroups = len(groups)
 
     def header_rows(r_title, r_lane):
-        # 重复标题行：每个重复占 ngroups 列
         for rep in range(1, repeats + 1):
             c1 = 2 + (rep - 1) * ngroups
             c2 = c1 + ngroups - 1
@@ -133,7 +204,6 @@ def build_report(out_path: str | Path, *,
                 for cc in row:
                     cc.border = BORDER
                     cc.fill = FILL_DATA
-        # 泳道标题行
         _style(ws[f"A{r_lane}"], bold=True, fill=FILL_DATA)
         ws[f"A{r_lane}"] = "检测指标/样品编号"
         for i, g in enumerate(groups * repeats):
@@ -141,46 +211,57 @@ def build_report(out_path: str | Path, *,
             c.value = g
             _style(c, size=10, bold=True, fill=FILL_DATA, fmt="@")
 
-    header_rows(7, 8)
+    block_title(R_T1, "条带灰度值")
+    header_rows(R_H1, R_L1)
 
-    # ---------- 灰度值 ----------
     def gray_row(row, name, result: ImageResult):
         _style(ws.cell(row=row, column=1), bold=True, fill=FILL_DATA).value = name
         by = {(b.repeat, b.group): b for b in result.bands}
         for i, g in enumerate(groups * repeats):
-            rep = i // len(groups) + 1
+            rep = i // ngroups + 1
             c = ws.cell(row=row, column=2 + i)
-            c.value = by[(rep, g)].gray
+            band = by.get((rep, g))
+            c.value = band.gray if band else 0
             _style(c, fill=FILL_DATA, fmt="General")
 
-    gray_row(9, target_name, target)
-    gray_row(10, reference_name, reference)
+    for i, t in enumerate(targets):
+        gray_row(r_gray0 + i, t["name"], t["result"])
+    gray_row(r_ref, reference_name, reference)
 
     # ---------- 比值 ----------
-    block_title(11, "A11:E11", "目的条带和内参条带比值")
-    header_rows(12, 13)
-    _style(ws.cell(row=14, column=1), bold=True, fill=FILL_DATA)
-    ws.cell(row=14, column=1).value = f"{target_name}/{reference_name}"
-    for i in range(ncol):
-        col = get_column_letter(2 + i)
-        c = ws.cell(row=14, column=2 + i)
-        c.value = f"={col}9/{col}10"
-        _style(c, fill=FILL_DATA, fmt="0.000_")
+    block_title(R_T2, "目的条带和内参条带比值")
+    header_rows(R_H2, R_L2)
+    cache: dict[tuple[int, int], float] = {}
+    for j, t in enumerate(targets):
+        row = r_ratio0 + j
+        _style(ws.cell(row=row, column=1), bold=True, fill=FILL_DATA)
+        ws.cell(row=row, column=1).value = f"{t['name']}/{reference_name}"
+        r = t.get("ratio") or {}
+        for i in range(ncol):
+            col = get_column_letter(2 + i)
+            rep = i // ngroups + 1
+            g = groups[i % ngroups]
+            c = ws.cell(row=row, column=2 + i)
+            c.value = f"={col}{r_gray0 + j}/{col}{r_ref}"
+            _style(c, fill=FILL_DATA, fmt="0.000_")
+            v = r.get((rep, g))
+            if isinstance(v, (int, float)) and v == v:
+                cache[(row, 2 + i)] = float(v)
 
     # ---------- 上样量 ----------
-    block_title(31, "A31:F31", "上样量")
-    _style(ws["A32"], bold=True, fill=FILL_DATA).value = "样品编号"
-    _style(ws["A33"], bold=True, fill=FILL_DATA).value = "体积（uL)"
+    block_title(R_T3, "上样量")
+    _style(ws[f"A{R_T3 + 1}"], bold=True, fill=FILL_DATA).value = "样品编号"
+    _style(ws[f"A{R_T3 + 2}"], bold=True, fill=FILL_DATA).value = "体积（uL)"
     for i, g in enumerate(groups):
-        _style(ws.cell(row=32, column=2 + i), bold=True, fill=FILL_DATA, fmt="@").value = g
-        _style(ws.cell(row=33, column=2 + i), fill=FILL_DATA).value = meta.get("上样体积", 10)
+        _style(ws.cell(row=R_T3 + 1, column=2 + i), bold=True, fill=FILL_DATA, fmt="@").value = g
+        _style(ws.cell(row=R_T3 + 2, column=2 + i), fill=FILL_DATA).value = meta.get("上样体积", 10)
 
     # ---------- 电泳及转膜条件 ----------
-    block_title(36, "A36:F36", "电泳及转膜条件")
+    block_title(R_T4, "电泳及转膜条件")
     heads = ["一抗名称", "分子量（kDa）", "分离胶浓度", "浓缩胶\n电泳电压（V）",
              "分离胶\n电泳电压（V）", "转膜时间\n（恒流400mA）"]
     for i, h in enumerate(heads):
-        _style(ws.cell(row=37, column=1 + i), fill=FILL_DATA, wrap=True, fmt="@").value = h
+        _style(ws.cell(row=R_T4 + 1, column=1 + i), fill=FILL_DATA, wrap=True, fmt="@").value = h
 
     def cond_row(row, name, info: dict):
         _style(ws.cell(row=row, column=1), bold=False).value = name
@@ -189,10 +270,11 @@ def build_report(out_path: str | Path, *,
         for i, v in enumerate(vals):
             _style(ws.cell(row=row, column=2 + i), bold=False).value = v
 
-    cond_row(38, target_name, (meta.get("target_cond") or {}))
-    cond_row(39, reference_name, (meta.get("reference_cond") or {}))
+    for i, t in enumerate(targets):
+        cond_row(r_cond0 + i, t["name"], (t.get("cond") or {}))
+    cond_row(r_cond0 + k, reference_name, (meta.get("reference_cond") or {}))
 
-    # ---------- 配图：条带展示图（左）+ 柱状图（右），位置与厂家模板一致 ----------
+    # ---------- 配图 ----------
     if figures:
         from openpyxl.drawing.image import Image as XLImage
 
@@ -205,12 +287,19 @@ def build_report(out_path: str | Path, *,
             im.height = int(h0 * width_px / max(w0, 1))
             ws.add_image(im, anchor)
 
-        _place(figures.get("panel"), "A20", 300)
-        _place(figures.get("chart"), "D16", 250)
+        first = figures[0] if figures else {}
+        _place(first.get("panel"), f"A{r_panel}", 300)
+        _place(first.get("chart"), f"D{r_chart}", 250)
 
-    # ---------- 附加明细页（默认不生成，--detail 才输出） ----------
+        # 第 2 个起的蛋白：图放在表格下方，每块占 16 行
+        base = r_cond_last + 4
+        for j, fig in enumerate(figures[1:], start=1):
+            top = base + (j - 1) * 16
+            _place(fig.get("panel"), f"A{top}", 300)
+            _place(fig.get("chart"), f"D{top}", 250)
+
+    # ---------- 附加明细页 ----------
     if extra_sheets:
-        # ---------- 明细页 ----------
         detail = wb.create_sheet("ImageJ测量明细")
         cols = ["图片", "指标", "泳道", "分组", "重复", "Selection X", "Selection Y",
                 "Width", "Height", "Area", "Mean", "Min", "Max",
@@ -220,57 +309,82 @@ def build_report(out_path: str | Path, *,
             c.font = Font(name=FONT, bold=True)
             c.fill = FILL_LABEL
             c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        for label, res, name in ((Path(target.image.path).name, target, target_name),
-                                 (Path(reference.image.path).name, reference, reference_name)):
-            for b in res.bands:
+        for t in targets:
+            res, name = t["result"], t["name"]
+            for im in res.images:
+                for b in res.bands:
+                    if b.image_index != res.images.index(im):
+                        continue
+                    detail.append([
+                        Path(im.path).name, name, b.lane + 1, b.group, b.repeat,
+                        b.roi.x, b.roi.y, b.roi.w, b.roi.h,
+                        b.area, round(b.mean, 3), b.min, b.max,
+                        round(b.intden, 1), int(b.intden),
+                        round(b.bg_mean, 3), round(b.net_intden, 1),
+                        round((t.get("ratio") or {}).get((b.repeat, b.group), float("nan")), 6),
+                    ])
+        for im in reference.images:
+            for b in reference.bands:
+                if b.image_index != reference.images.index(im):
+                    continue
                 detail.append([
-                    label, name, b.lane + 1, b.group, b.repeat,
+                    Path(im.path).name, reference_name, b.lane + 1, b.group, b.repeat,
                     b.roi.x, b.roi.y, b.roi.w, b.roi.h,
                     b.area, round(b.mean, 3), b.min, b.max,
                     round(b.intden, 1), int(b.intden),
-                    round(b.bg_mean, 3), round(b.net_intden, 1),
-                    round(ratio.get((b.repeat, b.group), float("nan")), 6) if name == target_name else None,
+                    round(b.bg_mean, 3), round(b.net_intden, 1), None,
                 ])
         widths = [16, 9, 6, 6, 6, 10, 10, 7, 7, 8, 9, 6, 6, 12, 12, 10, 15, 9]
         for i, w in enumerate(widths, start=1):
             detail.column_dimensions[get_column_letter(i)].width = w
         detail.freeze_panes = "A2"
 
-        # ---------- 分组汇总页 ----------
-        if stats:
-            sm = wb.create_sheet("分组汇总")
-            heads = ["分组", "n", "平均比值", "SD", "SEM", "相对表达量"]
-            sm.append(heads)
-            for c in sm[1]:
-                c.font = Font(name=FONT, bold=True)
-                c.fill = FILL_LABEL
-                c.alignment = Alignment(horizontal="center", vertical="center")
+        sm = wb.create_sheet("分组汇总")
+        heads = ["指标", "分组", "n", "平均比值", "SD", "SEM", "相对表达量"]
+        sm.append(heads)
+        for c in sm[1]:
+            c.font = Font(name=FONT, bold=True)
+            c.fill = FILL_LABEL
+            c.alignment = Alignment(horizontal="center", vertical="center")
+        for t in targets:
+            st = t.get("stats") or {}
             for g in groups:
-                st = stats[g]
-                sm.append([g, st["n"], round(st["mean"], 4), round(st["sd"], 4),
-                           round(st["sem"], 4), round(st["relative"], 3)])
-            for row in sm.iter_rows(min_row=2, max_row=sm.max_row, max_col=len(heads)):
-                for c in row:
-                    c.font = Font(name=FONT)
-                    c.alignment = Alignment(horizontal="center", vertical="center")
-                    if isinstance(c.value, float):
-                        c.number_format = "0.0000"
-            for i, w in enumerate([12, 6, 12, 12, 12, 12], start=1):
-                sm.column_dimensions[get_column_letter(i)].width = w
-            sm.cell(row=len(heads) + 3, column=1,
-                    value=f"相对表达量 = 各组平均比值 / {groups[0]} 组平均比值").font = Font(name=FONT, size=9, italic=True)
+                s = st.get(g)
+                if not s:
+                    continue
+                sm.append([t["name"], g, s["n"], round(s["mean"], 4), round(s["sd"], 4),
+                           round(s["sem"], 4), round(s["relative"], 3)])
+        for row in sm.iter_rows(min_row=2, max_row=sm.max_row, max_col=len(heads)):
+            for c in row:
+                c.font = Font(name=FONT)
+                c.alignment = Alignment(horizontal="center", vertical="center")
+                if isinstance(c.value, float):
+                    c.number_format = "0.0000"
+        for i, w in enumerate([12, 10, 6, 12, 12, 12, 12], start=1):
+            sm.column_dimensions[get_column_letter(i)].width = w
+        sm.cell(row=sm.max_row + 2, column=1,
+                value=f"相对表达量 = 各组平均比值 / {groups[0]} 组平均比值").font = Font(
+            name=FONT, size=9, italic=True)
 
-        # ---------- 参数页 ----------
         par = wb.create_sheet("测量参数")
         par.append(["项目", "值"])
         for c in par[1]:
             c.font = Font(name=FONT, bold=True)
             c.fill = FILL_LABEL
-        for k, v in (params or {}).items():
-            par.append([k, str(v)])
+        for key, v in (params or {}).items():
+            par.append([key, str(v)])
         par.column_dimensions["A"].width = 34
         par.column_dimensions["B"].width = 70
 
+    # ---------- 页面设置：保证别人打开/打印时整张表都在视野内 ----------
+    ws.print_area = f"A1:{last_col}{r_cond_last}"
+    ws.page_setup.orientation = "portrait"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    ws.print_options.horizontalCentered = True
+    ws.freeze_panes = None
 
     try:
         wb.calculation.fullCalcOnLoad = True
@@ -280,4 +394,6 @@ def build_report(out_path: str | Path, *,
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(out_path)
+    if cache and not _inject_cache(out_path, cache):
+        print("[提示] 比值缓存值写入失败（公式仍然有效，Excel/WPS 打开会自动重算）")
     return out_path

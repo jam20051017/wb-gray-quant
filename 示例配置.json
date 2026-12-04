@@ -15,22 +15,9 @@
   ],
   "repeats": 3,
   "bit_mode": "imagej8",
-  "target": {
-    "name": "ETS1",
-    "image": "C:/Users/33797/Documents/WXWork/1688854544892837/Cache/File/2026-11/wb结果(1)/wb结果/原始图片/ETS1.tiff",
-    "band_row": null,
-    "rois": {},
-    "condition": {
-      "mw": "50kDa",
-      "gel": 0.1,
-      "stack_v": 80,
-      "sep_v": 120,
-      "transfer": "40min"
-    }
-  },
   "reference": {
     "name": "GAPDH",
-    "image": "C:/Users/33797/Documents/WXWork/1688854544892837/Cache/File/2026-11/wb结果(1)/wb结果/原始图片/GAPDH.tiff",
+    "image": "原始图片/GAPDH.tiff",
     "band_row": null,
     "rois": {},
     "condition": {
@@ -43,5 +30,20 @@
   },
   "bg_mode": "rolling",
   "rolling_radius": 50,
-  "roi_shape": "rect"
+  "roi_shape": "rect",
+  "targets": [
+    {
+      "name": "ETS1",
+      "image": "原始图片/ETS1.tiff",
+      "band_row": null,
+      "rois": {},
+      "condition": {
+        "mw": "50kDa",
+        "gel": 0.1,
+        "stack_v": 80,
+        "sep_v": 120,
+        "transfer": "40min"
+      }
+    }
+  ]
 }

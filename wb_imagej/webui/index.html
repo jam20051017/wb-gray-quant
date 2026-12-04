@@ -22,8 +22,6 @@
         padding:16px 18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
   .card h2{font-size:14px;margin:0 0 12px;font-weight:650;color:#111827}
   .card h2 span{color:var(--muted);font-weight:400;margin-left:8px;font-size:12px}
-  .drops{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  @media (max-width:680px){.drops{grid-template-columns:1fr}}
   .drop{border:1.5px dashed #cfd4dc;border-radius:10px;padding:16px 14px;text-align:center;
         cursor:pointer;transition:.15s;background:#fafbfc}
   .drop:hover,.drop.over{border-color:var(--accent);background:#f2f6ff}
@@ -31,6 +29,27 @@
   .drop .t{font-size:13px;font-weight:600;margin-bottom:4px}
   .drop .n{font-size:12px;color:var(--muted);word-break:break-all;line-height:1.5}
   .drop .i{font-size:22px;margin-bottom:5px}
+
+  /* 目标蛋白列表 */
+  .trow{display:grid;grid-template-columns:1.1fr 0.8fr 2fr auto;gap:8px;align-items:center;
+        padding:9px 10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;
+        background:#fafbfc}
+  .trow.filled{background:#f6fef9;border-color:#bbf7d0}
+  .trow input{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;
+        font-size:13px;outline:none;background:#fff}
+  .trow input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+  .trow .pick{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;
+        color:#374151;padding:6px 10px;border:1px dashed #cfd4dc;border-radius:8px;background:#fff}
+  .trow .pick:hover{border-color:var(--accent);color:var(--accent-2)}
+  .trow .fn{font-size:12px;color:var(--muted);word-break:break-all;line-height:1.4}
+  .trow .del{border:1px solid var(--line);background:#fff;color:#b91c1c;border-radius:7px;
+        width:30px;height:30px;line-height:1;cursor:pointer;font-size:16px}
+  .trow .del:hover{background:#fef2f2;border-color:#fecaca}
+  .addrow{margin-top:2px}
+  .addrow button{border:1px dashed #c7d2fe;color:#3730a3;background:#f8faff;width:100%;
+        padding:9px;border-radius:9px;font-size:13px}
+  .addrow button:hover{background:#eef2ff}
+
   .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 14px}
   @media (max-width:680px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
   label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}
@@ -73,7 +92,7 @@
   summary{cursor:pointer;font-size:12.5px;color:var(--muted);outline:none}
   pre{background:#0f172a;color:#e2e8f0;padding:12px 14px;border-radius:10px;font-size:12px;
       line-height:1.55;overflow:auto;max-height:340px;white-space:pre-wrap;word-break:break-all;margin:8px 0 0}
-  .hidden{display:none}
+  .hidden{display:none !important}
   footer{margin-top:22px;font-size:12px;color:#9aa3af;text-align:center;line-height:1.7}
 
   /* ---- 取样框编辑器 ---- */
@@ -103,23 +122,18 @@
     <h1>WB 灰度定量</h1>
     <span class="badge" id="ver">ImageJ 算法</span>
   </header>
-  <p class="sub">选图 → 核对取样框（可直接拖动）→ 生成。表格版式、灰度算法与 ImageJ 一致，框放到哪，就按哪算。</p>
+  <p class="sub">选图 → 核对取样框（可直接拖动）→ 生成。目标蛋白可以加多个，表格里会有多组数据。</p>
 
   <div class="card">
-    <h2>1. 原始图片 <span>点一下选择，或把文件拖进来；同一蛋白分在多张膜上就一次多选</span></h2>
-    <div class="drops">
-      <div class="drop" id="drop-t" data-key="target">
-        <div class="i">🧬</div>
-        <div class="t">目标蛋白图</div>
-        <div class="n" id="name-t">未选择</div>
-      </div>
-      <div class="drop" id="drop-r" data-key="reference">
-        <div class="i">📏</div>
-        <div class="t">内参蛋白图</div>
-        <div class="n" id="name-r">未选择</div>
-      </div>
+    <h2>1. 原始图片 <span>目标蛋白点下方「+」可以加多个；同一蛋白分在多张膜就一次多选</span></h2>
+    <div id="target-list"></div>
+    <div class="addrow"><button id="btn-add-target">+ 加一个目标蛋白</button></div>
+    <div style="height:12px"></div>
+    <div class="drop" id="drop-r">
+      <div class="i">📏</div>
+      <div class="t">内参蛋白图</div>
+      <div class="n" id="name-r">未选择</div>
     </div>
-    <input type="file" id="file-t" accept=".tif,.tiff,.png,.jpg,.jpeg,.bmp" multiple class="hidden">
     <input type="file" id="file-r" accept=".tif,.tiff,.png,.jpg,.jpeg,.bmp" multiple class="hidden">
   </div>
 
@@ -142,19 +156,17 @@
     </div>
     <div class="tips">
       拖动框内部 = 移动；拖边/角 = 改大小；双击框 = 删除。<kbd>←↑→↓</kbd> 微调 1 px（按住 <kbd>Shift</kbd> 为 10 px）。
-      每个图上的框数要等于「分组数 × 重复次数 ÷ 图数」，多出来的框（比如把 marker 的横档也框进来了）直接双击删掉。
+      每张图上的框数应等于「分组数 × 重复次数 ÷ 图数」。
     </div>
   </div>
 
   <div class="card">
     <h2>3. 参数</h2>
     <div class="grid">
-      <div><label>目标蛋白名</label><input type="text" id="t_name" value="ETS1"></div>
-      <div><label>分子量</label><input type="text" id="t_mw" value="50kDa"></div>
-      <div><label>内参蛋白名</label><input type="text" id="r_name" value="GAPDH"></div>
-      <div><label>内参分子量</label><input type="text" id="r_mw" value="36kDa"></div>
       <div><label>分组（逗号分隔，顺序=泳道顺序）</label><input type="text" id="groups" value="con,mod" class="span2"></div>
       <div><label>重复次数</label><input type="number" id="repeats" value="3" min="1" max="10"></div>
+      <div><label>内参蛋白名</label><input type="text" id="r_name" value="GAPDH"></div>
+      <div><label>内参分子量</label><input type="text" id="r_mw" value="36kDa"></div>
       <div><label>输出目录（本机路径）</label><input type="text" id="out_dir" value="" class="span4"></div>
     </div>
   </div>
@@ -185,16 +197,155 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-const state = { target: [], reference: [] };
+const state = { targets: [], ref: { files: [] } };   // targets[i] = {id, files:[], name, mw}
 const roi = { entries: [], active: -1, sel: -1, view: { fit: 1 } };
 
+// ---------- 目标蛋白列表 ----------
+let nextTid = 0;
+function addTarget(name, mw, files) {
+  const id = "t" + (nextTid++);
+  state.targets.push({ id, name: name || "", mw: mw || "", files: files || [] });
+  renderTargets();
+  return id;
+}
+
+function renderTargets() {
+  const box = $("target-list");
+  box.innerHTML = "";
+  if (!state.targets.length) addTarget("", "", []);
+  state.targets.forEach(t => {
+    const row = document.createElement("div");
+    row.className = "trow" + (t.files.length ? " filled" : "");
+    row.innerHTML = `
+      <input class="tname" placeholder="目标蛋白名（如 ETS1）" value="${escapeAttr(t.name)}">
+      <input class="tmw" placeholder="分子量（如 50kDa）" value="${escapeAttr(t.mw)}">
+      <div class="pick"><span>📄 选择图片…</span><span class="fn">${fileLabel(t.files)}</span></div>
+      <button class="del" title="删除这个目标蛋白">×</button>`;
+    const [nameEl, mwEl] = row.querySelectorAll("input");
+    nameEl.addEventListener("input", () => { t.name = nameEl.value.trim(); saveParams(); });
+    mwEl.addEventListener("input", () => { t.mw = mwEl.value.trim(); saveParams(); });
+
+    const pick = row.querySelector(".pick");
+    const input = document.createElement("input");
+    input.type = "file"; input.multiple = true; input.className = "hidden";
+    input.id = "file-" + t.id;
+    input.accept = ".tif,.tiff,.png,.jpg,.jpeg,.bmp";
+    row.appendChild(input);
+    pick.addEventListener("click", () => input.click());
+    input.addEventListener("change", () => {
+      if (input.files.length) setFiles(t.id, input.files);
+    });
+    ["dragenter","dragover"].forEach(ev => pick.addEventListener(ev, e => {
+      e.preventDefault(); pick.style.borderColor = "#2563eb";
+    }));
+    ["dragleave","drop"].forEach(ev => pick.addEventListener(ev, e => {
+      e.preventDefault(); pick.style.borderColor = "";
+    }));
+    pick.addEventListener("drop", e => {
+      if (e.dataTransfer.files.length) setFiles(t.id, e.dataTransfer.files);
+    });
+
+    row.querySelector(".del").onclick = () => {
+      if (state.targets.length === 1) { setStatus("至少保留一个目标蛋白", "warn"); return; }
+      state.targets = state.targets.filter(x => x.id !== t.id);
+      roi.entries = roi.entries.filter(e => e.side !== t.id);
+      if (roi.entries.length) { roi.active = 0; }
+      renderTargets(); renderTabs(); draw(); saveParams();
+    };
+    box.appendChild(row);
+  });
+  $("btn-add-target").style.display = state.targets.length >= 4 ? "none" : "";
+}
+
+function escapeAttr(s) {
+  return String(s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+function fileLabel(files) {
+  if (!files || !files.length) return "未选择";
+  if (files.length === 1) return files[0].name;
+  return files.length + " 张：" + files.map(f => f.name).join("、");
+}
+
+$("btn-add-target").onclick = () => { addTarget("", "", []); };
+
+// ---------- 内参 ----------
+bind("r", "drop-r", "file-r", "name-r");
+
+function bind(side, dropId, inputId, nameId) {
+  const drop = $(dropId), input = $(inputId);
+  drop.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => { if (input.files.length) setFiles(side, input.files); });
+  ["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => {
+    e.preventDefault(); drop.classList.add("over");
+  }));
+  ["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => {
+    e.preventDefault(); drop.classList.remove("over");
+  }));
+  drop.addEventListener("drop", e => {
+    if (e.dataTransfer.files.length) setFiles(side, e.dataTransfer.files);
+  });
+}
+
+function setFiles(side, fileList) {
+  const files = Array.from(fileList);
+  if (side === "r") {
+    state.ref.files = files;
+    $("drop-r").classList.add("has");
+    $("name-r").textContent = fileLabel(files) + "  (" +
+      (files.reduce((a, f) => a + f.size, 0) / 1048576).toFixed(1) + " MB)";
+  } else {
+    const t = state.targets.find(x => x.id === side);
+    if (!t) return;
+    t.files = files;
+    renderTargets();
+  }
+  detectSide(side);
+}
+
+function filesOf(side) {
+  if (side === "r") return state.ref.files;
+  const t = state.targets.find(x => x.id === side);
+  return t ? t.files : [];
+}
+function nameOf(side) {
+  if (side === "r") return ($("r_name").value || "GAPDH").trim();
+  const t = state.targets.find(x => x.id === side);
+  return t ? (t.name || "目标蛋白") : "目标蛋白";
+}
+function sideLabel(side) {
+  if (side === "r") return "内参";
+  const i = state.targets.findIndex(x => x.id === side);
+  const t = state.targets[i];
+  const nm = t && t.name ? t.name : ("目标" + (i + 1));
+  return state.targets.length > 1 ? nm : nm;
+}
+
 // ---------- 记忆参数 ----------
-const KEYS = ["t_name","t_mw","r_name","r_mw","groups","repeats","out_dir"];
+const KEYS = ["groups","repeats","r_name","r_mw","out_dir"];
 KEYS.forEach(k => {
   const v = localStorage.getItem("wb_" + k);
   if (v !== null && $(k)) $(k).value = v;
 });
-KEYS.forEach(k => $(k) && $(k).addEventListener("change", () => localStorage.setItem("wb_" + k, $(k).value)));
+KEYS.forEach(k => $(k) && $(k).addEventListener("change", () => {
+  localStorage.setItem("wb_" + k, $(k).value);
+  if (k === "groups" || k === "repeats") refreshExpected();
+}));
+
+function saveParams() {
+  try {
+    localStorage.setItem("wb_targets", JSON.stringify(
+      state.targets.map(t => ({ name: t.name, mw: t.mw }))));
+  } catch (_) {}
+}
+function loadParams() {
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem("wb_targets") || "[]"); } catch (_) {}
+  if (saved.length) {
+    saved.forEach(s => addTarget(s.name || "", s.mw || "", []));
+  } else {
+    addTarget("ETS1", "50kDa", []);
+  }
+}
 
 $("opt_prism").checked = localStorage.getItem("wb_prism") !== "0";
 $("opt_detail").checked = localStorage.getItem("wb_detail") === "1";
@@ -206,39 +357,13 @@ function groupList(){ return $("groups").value.split(",").map(s => s.trim()).fil
 function repeats(){ return Math.max(1, parseInt($("repeats").value, 10) || 1); }
 function expectedTotal(){ return groupList().length * repeats(); }
 function perImage(side){
-  const n = state[side].length || 1;
+  const n = filesOf(side).length || 1;
   return Math.max(1, Math.round(expectedTotal() / n));
 }
-
-// ---------- 选图 ----------
-function bind(key, dropId, inputId, nameId) {
-  const drop = $(dropId), input = $(inputId);
-  drop.addEventListener("click", () => input.click());
-  input.addEventListener("change", () => { if (input.files.length) setFiles(key, input.files); });
-  ["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => {
-    e.preventDefault(); drop.classList.add("over");
-  }));
-  ["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => {
-    e.preventDefault(); drop.classList.remove("over");
-  }));
-  drop.addEventListener("drop", e => {
-    if (e.dataTransfer.files.length) setFiles(key, e.dataTransfer.files);
-  });
+function refreshExpected() {
+  roi.entries.forEach(e => { e.expected = perImage(e.side); });
+  renderTabs(); draw();
 }
-function setFiles(key, fileList) {
-  const files = Array.from(fileList);
-  state[key] = files;
-  const drop = key === "target" ? $("drop-t") : $("drop-r");
-  const name = key === "target" ? $("name-t") : $("name-r");
-  drop.classList.add("has");
-  const total = files.reduce((a, f) => a + f.size, 0);
-  const head = files.length > 1 ? files.length + " 张：" + files.map(f => f.name).join("、")
-                                : files[0].name;
-  name.textContent = head + "  (" + (total/1048576).toFixed(1) + " MB)";
-  detectSide(key);
-}
-bind("target", "drop-t", "file-t", "name-t");
-bind("reference", "drop-r", "file-r", "name-r");
 
 // ---------- 工具 ----------
 function readB64(file) {
@@ -262,9 +387,9 @@ function setStatus(text, cls) {
 
 // ---------- 条带识别 ----------
 async function detectSide(side) {
-  if (!state[side].length) return;
+  const files = filesOf(side);
+  if (!files.length) return;
   roi.entries = roi.entries.filter(e => e.side !== side);
-  const files = state[side];
   const per = perImage(side);
   $("roi-head").textContent = "正在识别…";
   for (let i = 0; i < files.length; i++) {
@@ -287,6 +412,7 @@ async function detectSide(side) {
         rois: d.rois.map(r => r.slice()),
         auto: d.rois.map(r => r.slice())
       });
+      imgEl.onload = () => { if (entry() && entry().imgEl === imgEl) draw(); };
     } catch (err) {
       setStatus("识别请求失败：" + err, "err");
     }
@@ -298,8 +424,8 @@ async function detectSide(side) {
 }
 
 function orderEntries() {
-  const rank = { target: 0, reference: 1 };
-  roi.entries.sort((a, b) => (rank[a.side] - rank[b.side]) || (a.idx - b.idx));
+  const rank = side => side === "r" ? 999 : state.targets.findIndex(t => t.id === side);
+  roi.entries.sort((a, b) => (rank(a.side) - rank(b.side)) || (a.idx - b.idx));
 }
 
 function renderTabs() {
@@ -308,7 +434,7 @@ function renderTabs() {
   roi.entries.forEach((e, i) => {
     const b = document.createElement("button");
     b.className = "tab" + (i === roi.active ? " on" : "");
-    const label = (e.side === "target" ? "目标" : "内参") + (state[e.side].length > 1 ? (e.idx + 1) : "");
+    const label = sideLabel(e.side) + (filesOf(e.side).length > 1 ? (" · " + (e.idx + 1)) : "");
     const ok = e.rois.length === (e.expected || e.rois.length);
     b.innerHTML = `<b>${label}</b> ${ok ? "" : "⚠"} ${e.rois.length} 框`;
     b.onclick = () => { roi.active = i; roi.sel = -1; renderTabs(); draw(); };
@@ -412,7 +538,6 @@ function draw() {
     const tag = String(i + 1);
     const tw = ctx.measureText(tag).width + 8;
     const v = e.snr[i];
-    // 编号底色 = 这条带的信噪比：绿=有信号、黄=偏弱、红=基本是空的（该重点看）
     let bg = "rgba(220,30,30,.92)";
     if (v != null) bg = v >= 20 ? "rgba(22,163,74,.95)" : (v >= 8 ? "rgba(217,119,6,.95)" : "rgba(220,38,38,.95)");
     ctx.fillStyle = on ? "#f59e0b" : bg;
@@ -538,10 +663,11 @@ document.addEventListener("keydown", ev => {
 
 // ---------- 工具栏 ----------
 $("btn-redetect").onclick = async () => {
-  if (!state.target.length && !state.reference.length) return;
   roi.entries = [];
-  if (state.target.length) await detectSide("target");
-  if (state.reference.length) await detectSide("reference");
+  for (const t of state.targets) {
+    if (t.files.length) await detectSide(t.id);
+  }
+  if (state.ref.files.length) await detectSide("r");
   roi.active = roi.entries.length ? 0 : -1;
   roi.sel = -1; renderTabs(); draw();
 };
@@ -555,6 +681,7 @@ $("btn-add").onclick = () => {
   const x = last ? last[0] + last[2] : Math.round(e.origin[0] + e.crop_w / 2);
   const y = last ? last[1] : Math.round(e.row - h / 2);
   e.rois.push([Math.round(x), Math.round(y), Math.round(w), Math.round(h)]);
+  e.snr.push(null);
   roi.sel = e.rois.length - 1;
   draw(); renderTabs();
 };
@@ -563,6 +690,7 @@ $("btn-del").onclick = () => {
   const e = entry();
   if (!e || roi.sel < 0) return;
   e.rois.splice(roi.sel, 1);
+  if (e.snr) e.snr.splice(roi.sel, 1);
   roi.sel = -1;
   draw(); renderTabs();
 };
@@ -609,40 +737,34 @@ $("btn-reset").onclick = () => {
   draw(); renderTabs();
 };
 
-["groups", "repeats"].forEach(k => $(k).addEventListener("change", () => {
-  if (!roi.entries.length) return;
-  const n = expectedTotal();
-  roi.entries.forEach(x => {
-    const per = Math.max(1, Math.round(n / Math.max(1, state[x.side].length)));
-    x.expected = per;
-  });
-  renderTabs(); draw();
-}));
-
 // ---------- 运行 ----------
 function collectRois() {
-  const out = { target: {}, reference: {} };
-  const per = { target: perImage("target"), reference: perImage("reference") };
+  const out = {};
+  const per = {};
+  const sides = state.targets.map(t => t.id).concat(["r"]);
+  sides.forEach(s => { per[s] = perImage(s); });
   for (const e of roi.entries) {
-    const base = e.idx * per[e.side];
+    const key = e.side === "r" ? "reference" : ("target" + state.targets.findIndex(t => t.id === e.side));
+    out[key] = out[key] || {};
+    const base = e.idx * (per[e.side] || 1);
     e.rois.forEach((r, i) => {
-      out[e.side][String(base + i)] = { x: r[0], y: r[1], w: r[2], h: r[3] };
+      out[key][String(base + i)] = { x: r[0], y: r[1], w: r[2], h: r[3] };
     });
   }
   return out;
 }
 
 $("btn-run").addEventListener("click", async () => {
-  if (!state.target.length || !state.reference.length) {
-    setStatus("请先选择目标蛋白图和内参蛋白图", "err");
+  const filled = state.targets.filter(t => t.files.length);
+  if (!filled.length || !state.ref.files.length) {
+    setStatus("请先为目标蛋白和内参各选至少一张图片", "err");
     return;
   }
-  // 框数校验
   for (const e of roi.entries) {
     const want = e.expected || perImage(e.side);
     if (e.rois.length !== want) {
-      setStatus(`${e.name}：现在有 ${e.rois.length} 个框，需要 ${want} 个（分组数 × 重复次数 ÷ 图数）。` +
-                `请删掉多余的框或补上缺的，也可以改分组/重复次数后点“重新识别”。`, "err");
+      setStatus(`${sideLabel(e.side)}：现在有 ${e.rois.length} 个框，需要 ${want} 个` +
+                `（分组数 × 重复次数 ÷ 图数）。请删掉多余的框或补上缺的，也可以改分组/重复次数后点“重新识别”。`, "err");
       roi.active = roi.entries.indexOf(e); renderTabs(); draw();
       return;
     }
@@ -656,11 +778,17 @@ $("btn-run").addEventListener("click", async () => {
   try {
     const pack = async (arr) => Promise.all(arr.map(async f => ({ name: f.name, b64: await readB64(f) })));
     const payload = {
-      target: await pack(state.target),
-      reference: await pack(state.reference),
+      targets: await Promise.all(filled.map(async t => ({
+        name: t.name || "Target",
+        mw: t.mw || "",
+        images: await pack(t.files)
+      }))),
+      reference: {
+        name: nameOf("r") || "Reference",
+        mw: $("r_mw").value.trim(),
+        images: await pack(state.ref.files)
+      },
       params: {
-        target_name: $("t_name").value, target_mw: $("t_mw").value,
-        reference_name: $("r_name").value, ref_mw: $("r_mw").value,
         groups: $("groups").value, repeats: repeats(),
         out_dir: $("out_dir").value.trim(),
         no_prism: !$("opt_prism").checked, detail: $("opt_detail").checked,
@@ -714,6 +842,8 @@ fetch("/api/info").then(r => r.json()).then(d => {
   if (!$("out_dir").value) $("out_dir").value = d.out_dir;
   $("ver").textContent = "v" + d.version + " · ImageJ 算法";
 }).catch(() => {});
+
+loadParams();
 </script>
 </body>
 </html>
