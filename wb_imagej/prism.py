@@ -41,7 +41,7 @@ TAIL_NO_TEMPLATE = """</GraphPadPrismFile>
 
 
 def _table_xml(idx: int, title: str, columns: list[tuple[str, list[float]]],
-               decimals: int = 4) -> str:
+               decimals: int = 2) -> str:
     out = [f'<Table ID="Table{idx}" XFormat="none" TableType="OneWay" '
            f'EVFormat="AsteriskAfterNumber">',
            f"<Title>{_esc(title)}</Title>"]
@@ -62,8 +62,14 @@ def _esc(text: str) -> str:
 
 
 def _fmt(v: float, decimals: int) -> str:
-    s = f"{v:.{decimals}f}".rstrip("0").rstrip(".")
-    return s if s not in ("", "-0") else "0"
+    """固定小数位（默认两位），不剥掉末尾的 0。"""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return "0." + "0" * decimals
+    if f != f:                      # NaN
+        return ""
+    return f"{f:.{decimals}f}"
 
 
 def _extract_template(sample: str | Path | None) -> str:
@@ -114,22 +120,11 @@ def write_pzfx(out_path: str | Path,
 def build_tables(ratio: dict, groups: list[str], repeats: int,
                  target: "ImageResult", reference: "ImageResult",
                  target_name: str, reference_name: str) -> list[dict]:
-    """两张表：比值（作图用）+ 条带灰度值（备查）。"""
-    t = target.by_group()
-    r = reference.by_group()
+    """每个目标蛋白一张表（比值），表名 = 目标蛋白/内参。
 
+    条带灰度值不再单独建表：那属于原始测量数据，Excel 里已经有明细页，
+    放进 Prism 只会让工程多出一张用不上的表。
+    """
     ratio_cols = [(g, [float(ratio[(rep, g)]) for rep in range(1, repeats + 1)])
                   for g in groups]
-
-    gray_cols = []
-    for g in groups:
-        gray_cols.append((f"{target_name}-{g}",
-                          [float(t[(rep, g)].gray) for rep in range(1, repeats + 1)]))
-    for g in groups:
-        gray_cols.append((f"{reference_name}-{g}",
-                          [float(r[(rep, g)].gray) for rep in range(1, repeats + 1)]))
-
-    return [
-        {"title": f"{target_name}/{reference_name}", "columns": ratio_cols},
-        {"title": f"条带灰度值 {target_name} vs {reference_name}", "columns": gray_cols},
-    ]
+    return [{"title": f"{target_name}/{reference_name}", "columns": ratio_cols}]

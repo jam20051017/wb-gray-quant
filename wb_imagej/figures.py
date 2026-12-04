@@ -77,10 +77,18 @@ def band_panel(target: ImageResult, reference: ImageResult,
     版式按截图的 432×179 等比例放大 3 倍绘制。
     """
     k = 3
-    W, H = 432 * k, 179 * k
     tile_w, tile_h = 88 * k, 48 * k
     aspect = tile_w / tile_h
-    col_x = [116 * k, 204 * k]
+    ncol = max(2, len(groups))
+    if ncol == 2:                       # 与厂家截图完全一致的两列版式
+        col_x = [116 * k, 204 * k]
+        W = 432 * k
+    else:                               # 3 组以上：向右等距排开
+        step = tile_w + 8 * k
+        col_x = [116 * k + i * step for i in range(ncol)]
+        W = int(col_x[-1] + tile_w + 116 * k)
+    H = 179 * k
+    mw_x = int(W - 96 * k)
     row_y = [58 * k, 126 * k]
     rows = [(target_name, target, _mw_text(target_mw)),
             (reference_name, reference, _mw_text(ref_mw))]
@@ -122,7 +130,7 @@ def band_panel(target: ImageResult, reference: ImageResult,
         dr.text((int(108 * k) - tw, y + tile_h / 2 - 11 * k), name, fill="black", font=f_side)
         # 右侧分子量（左对齐）
         if mw:
-            dr.text((int(336 * k), y + tile_h / 2 - 11 * k), mw, fill="black", font=f_side)
+            dr.text((mw_x, y + tile_h / 2 - 11 * k), mw, fill="black", font=f_side)
         # 条带片
         for j, g in enumerate(groups):
             b = res.by_group()[(repeat, g)]
@@ -171,16 +179,18 @@ def bar_chart(ratio: dict, groups: list[str], repeats: int,
     """
     if engine == "mpl":
         try:
-            return _bar_chart_mpl(ratio, groups, repeats, target_name,
+            return _bar_chart_mpl(ratio, groups, repeats,
+                                  f"{target_name}/{reference_name}",
                                   out_path, dpi, show_points)
         except Exception:
             pass                      # 退回 PIL
-    return _bar_chart_pil(ratio, groups, repeats, target_name, out_path, show_points)
+    return _bar_chart_pil(ratio, groups, repeats, f"{target_name}/{reference_name}",
+                          out_path, show_points)
 
 
 # --------------------------------------------------------------------------- #
 def _bar_chart_pil(ratio: dict, groups: list[str], repeats: int,
-                   target_name: str, out_path: str | Path,
+                   y_label: str, out_path: str | Path,
                    show_points: bool = False) -> Path:
     """按 Prism 默认版式逐像素绘制柱状图。
 
@@ -213,8 +223,24 @@ def _bar_chart_pil(ratio: dict, groups: list[str], repeats: int,
     f_star = _font(62 * S, serif=False, bold=True)
 
     plot_w = PLOT_R - AX_X
-    px = plot_w * 0.365                          # 组间距（照厂家样图量得）
-    first_cx = AX_X + (plot_w - px * (len(groups) - 1)) / 2
+    n = len(groups)
+    if n <= 2:                                   # 与厂家样图一致的两组版式
+        px = plot_w * 0.365
+        first_cx = AX_X + (plot_w - px * (n - 1)) / 2
+        bar_w = px * 0.66
+    else:                                        # 3 组以上：等距铺开，柱子收窄
+        left = AX_X + plot_w * 0.09
+        right = PLOT_R - plot_w * 0.05
+        px = (right - left) / max(1, n - 1)
+        first_cx = left
+        bar_w = min(px * 0.62, 95)
+
+    # 组名太长就缩字号，别互相压住
+    for fs in range(44, 18, -2):
+        f_xlab = _font(fs * S, serif=False, bold=True)
+        if all(dr.textlength(g, font=f_xlab) <= px * 0.92 * S for g in groups):
+            break
+
     py = (AX_Y - PLOT_T) / ymax
 
     def Y(v):
@@ -266,8 +292,8 @@ def _bar_chart_pil(ratio: dict, groups: list[str], repeats: int,
             _, p = sstats.ttest_ind(data[groups[1]], data[groups[0]], equal_var=False)
         except Exception:
             p = 1.0
-        yb = Y(min(top * 1.14, ymax * 0.90))
         leg = 45 * S
+        yb = min(Y(min(top * 1.14, ymax * 0.90)), Y(ymax) + 80 * S - leg)
         x1, x2 = X(centers[0]), X(centers[1])
         dr.rectangle([x1 - 3 * S, yb, x1 + 3 * S, yb + leg], fill="black")
         dr.rectangle([x2 - 3 * S, yb, x2 + 3 * S, yb + leg], fill="black")
@@ -275,13 +301,18 @@ def _bar_chart_pil(ratio: dict, groups: list[str], repeats: int,
         dr.text(((x1 + x2) / 2, yb - 10 * S), _stars(p), font=f_star,
                 fill="black", anchor="ms")
 
-    # ---- y 轴标题（竖排） ----
-    label = f"{target_name} Relative protein expression"
+    # ---- y 轴标题（竖排）：目的蛋白/内参 ----
+    label = y_label
+    for fs in range(44, 20, -2):
+        f_axis = _font(fs * S, serif=False, bold=True)
+        if dr.textlength(label, font=f_axis) <= (AX_Y - PLOT_T - 30) * S:
+            break
     tw = int(dr.textlength(label, font=f_axis))
     tmp = PILImage.new("RGBA", (tw + 20 * S, 60 * S), (255, 255, 255, 0))
     ImageDraw.Draw(tmp).text((10 * S, 6 * S), label, font=f_axis, fill="black")
     rot = tmp.rotate(90, expand=True)
-    img.paste(rot, (X(28), int((Y(0) + Y(ymax)) / 2 - rot.height / 2)), rot)
+    img.paste(rot, (max(4, int((AX_X * S - rot.width) / 2)),
+                    int((Y(0) + Y(ymax)) / 2 - rot.height / 2)), rot)
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -291,7 +322,7 @@ def _bar_chart_pil(ratio: dict, groups: list[str], repeats: int,
 
 # --------------------------------------------------------------------------- #
 def _bar_chart_mpl(ratio: dict, groups: list[str], repeats: int,
-                   target_name: str, out_path: str | Path,
+                   y_label: str, out_path: str | Path,
                    dpi: int = 300, show_points: bool = False) -> Path:
     """matplotlib 版本（风格同上，供 --chart-engine mpl 使用）。"""
     import matplotlib
@@ -336,8 +367,7 @@ def _bar_chart_mpl(ratio: dict, groups: list[str], repeats: int,
 
     ax.set_xticks(xs)
     ax.set_xticklabels(groups, fontsize=13, fontweight="bold")
-    ax.set_ylabel(f"{target_name} Relative protein expression",
-                  fontsize=13, fontweight="bold", labelpad=8)
+    ax.set_ylabel(y_label, fontsize=13, fontweight="bold", labelpad=8)
     ax.tick_params(axis="both", which="major", labelsize=11.5, width=2.2, length=6)
     for lbl in ax.get_yticklabels():
         lbl.set_fontweight("bold")

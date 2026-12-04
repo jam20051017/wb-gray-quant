@@ -499,6 +499,9 @@ def _detect_once(img: GrayImage,
         row = min(rows, key=lambda r: abs(r["y"] - target))
     else:
         scored = [(_row_score(r, w), r) for r in rows]
+        if not scored:
+            raise RuntimeError("这张图上没找到条带行（可能过曝/空白，或膜区域没框对）；"
+                               "可以指定条带行 y 坐标，或在网页里手动加框")
         scored.sort(key=lambda t: -t[0])
         row = scored[0][1]
         if expected_lanes:
@@ -805,8 +808,21 @@ def detect_bands(img: GrayImage,
 
     best: Detection | None = None
     best_score = -1e18
+    full = Rect(0, 0, img.width, img.height)
+
+    def _once(**kw):
+        """膜区域框错时（比如窄图只框到条带本身）永久退回整张图再试。"""
+        nonlocal mrect
+        try:
+            return _detect_once(img, expected_lanes, band_row, roi_fit, mrect=mrect, **kw)
+        except Exception:
+            if mrect == full:
+                raise
+            mrect = full
+            return _detect_once(img, expected_lanes, band_row, roi_fit, mrect=mrect, **kw)
+
     for v in variants:
-        det = _detect_once(img, expected_lanes, band_row, roi_fit, mrect=mrect, **v)
+        det = _once(**v)
         sc = _quality(det, expected_lanes, img.width, img.height)
         det.debug.update(variant=v, quality=round(sc, 2))
         if sc > best_score:
@@ -815,8 +831,7 @@ def detect_bands(img: GrayImage,
             snr = [l.contrast for l in det.lanes]
             if snr and float(np.median(snr)) > 6.0:
                 return det          # 数量对、信号足，不再试
-    return best if best is not None else _detect_once(
-        img, expected_lanes, band_row, roi_fit, mrect=mrect)
+    return best if best is not None else _once()
 
 
 def detect_auto(img: GrayImage,

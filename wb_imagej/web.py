@@ -264,10 +264,16 @@ class Handler(BaseHTTPRequestHandler):
                 argv.append("--no-prism")
 
             rois = params.get("rois") or {}
-            if rois.get("target") or rois.get("reference"):
+            if rois.get("target") or rois.get("reference") or rois:
                 rj = tmpdir / "rois.json"
                 rj.write_text(json.dumps(rois, ensure_ascii=False), encoding="utf-8")
                 argv += ["--rois", str(rj)]
+
+            lanes = params.get("lanes") or {}
+            if lanes:
+                lj = tmpdir / "lanes.json"
+                lj.write_text(json.dumps(lanes, ensure_ascii=False), encoding="utf-8")
+                argv += ["--lanes", str(lj)]
 
             t0 = time.time()
             buf = io.StringIO()

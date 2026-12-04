@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import re
 import zipfile
-from datetime import date
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -169,7 +168,7 @@ def build_report(out_path: str | Path, *,
     _merge(ws, "E3:E3", meta.get("指标数量", k + 1), fill=FILL_DATA)
     _merge(ws, "F3:F3", "报告日期", bold=True, fill=FILL_LABEL)
     _merge(ws, f"G3:{last_col}3",
-           meta.get("报告日期") or date.today().strftime("%Y-%m-%d"), fill=FILL_DATA)
+           meta.get("报告日期") or "", fill=FILL_DATA)
 
     names = [t["name"] for t in targets] + [reference_name]
     _merge(ws, "A4:A4", "*检测指标", bold=True, fill=FILL_LABEL)
@@ -222,7 +221,7 @@ def build_report(out_path: str | Path, *,
             c = ws.cell(row=row, column=2 + i)
             band = by.get((rep, g))
             c.value = band.gray if band else 0
-            _style(c, fill=FILL_DATA, fmt="General")
+            _style(c, fill=FILL_DATA, fmt="0.00")
 
     for i, t in enumerate(targets):
         gray_row(r_gray0 + i, t["name"], t["result"])
@@ -243,7 +242,7 @@ def build_report(out_path: str | Path, *,
             g = groups[i % ngroups]
             c = ws.cell(row=row, column=2 + i)
             c.value = f"={col}{r_gray0 + j}/{col}{r_ref}"
-            _style(c, fill=FILL_DATA, fmt="0.000_")
+            _style(c, fill=FILL_DATA, fmt="0.00")
             v = r.get((rep, g))
             if isinstance(v, (int, float)) and v == v:
                 cache[(row, 2 + i)] = float(v)
@@ -254,7 +253,7 @@ def build_report(out_path: str | Path, *,
     _style(ws[f"A{R_T3 + 2}"], bold=True, fill=FILL_DATA).value = "体积（uL)"
     for i, g in enumerate(groups):
         _style(ws.cell(row=R_T3 + 1, column=2 + i), bold=True, fill=FILL_DATA, fmt="@").value = g
-        _style(ws.cell(row=R_T3 + 2, column=2 + i), fill=FILL_DATA).value = meta.get("上样体积", 10)
+        _style(ws.cell(row=R_T3 + 2, column=2 + i), fill=FILL_DATA, fmt="0.00").value = meta.get("上样体积", 10)
 
     # ---------- 电泳及转膜条件 ----------
     block_title(R_T4, "电泳及转膜条件")
@@ -268,7 +267,9 @@ def build_report(out_path: str | Path, *,
         vals = [info.get("mw", ""), info.get("gel", 0.1), info.get("stack_v", 80),
                 info.get("sep_v", 120), info.get("transfer", "40min")]
         for i, v in enumerate(vals):
-            _style(ws.cell(row=row, column=2 + i), bold=False).value = v
+            # 分子量/转膜时间是文本，其余数值统一两位小数
+            fmt = "@" if i in (0, 4) else "0.00"
+            _style(ws.cell(row=row, column=2 + i), bold=False, fmt=fmt).value = v
 
     for i, t in enumerate(targets):
         cond_row(r_cond0 + i, t["name"], (t.get("cond") or {}))

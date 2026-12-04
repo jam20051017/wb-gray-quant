@@ -356,14 +356,15 @@ $("opt_detail").addEventListener("change", e => localStorage.setItem("wb_detail"
 function groupList(){ return $("groups").value.split(",").map(s => s.trim()).filter(Boolean); }
 function repeats(){ return Math.max(1, parseInt($("repeats").value, 10) || 1); }
 function expectedTotal(){ return groupList().length * repeats(); }
-function perImage(side){
-  const n = filesOf(side).length || 1;
-  return Math.max(1, Math.round(expectedTotal() / n));
+// 同一侧的图一共有多少个框（各图条数可以不同：10 + 5 也行）
+function sideBoxCount(side){
+  return roi.entries.filter(e => e.side === side)
+                    .reduce((s, e) => s + e.rois.length, 0);
 }
-function refreshExpected() {
-  roi.entries.forEach(e => { e.expected = perImage(e.side); });
-  renderTabs(); draw();
+function sideEntries(side){
+  return roi.entries.filter(e => e.side === side).sort((a, b) => a.idx - b.idx);
 }
+function refreshExpected() { renderTabs(); draw(); }
 
 // ---------- 工具 ----------
 function readB64(file) {
@@ -390,14 +391,14 @@ async function detectSide(side) {
   const files = filesOf(side);
   if (!files.length) return;
   roi.entries = roi.entries.filter(e => e.side !== side);
-  const per = perImage(side);
   $("roi-head").textContent = "正在识别…";
   for (let i = 0; i < files.length; i++) {
     try {
       const b64 = await readB64(files[i]);
       const res = await fetch("/api/detect", {
         method: "POST",
-        body: JSON.stringify({ image: { name: files[i].name, b64: b64 }, expected: per })
+        // 不传期望条数：每张图自己说有几条（同一蛋白分几张膜时条数可以不一样）
+        body: JSON.stringify({ image: { name: files[i].name, b64: b64 } })
       });
       const d = await res.json();
       if (!d.ok) { setStatus((files[i].name || "") + " 识别失败：" + (d.error || ""), "err"); continue; }
@@ -435,7 +436,7 @@ function renderTabs() {
     const b = document.createElement("button");
     b.className = "tab" + (i === roi.active ? " on" : "");
     const label = sideLabel(e.side) + (filesOf(e.side).length > 1 ? (" · " + (e.idx + 1)) : "");
-    const ok = e.rois.length === (e.expected || e.rois.length);
+    const ok = sideBoxCount(e.side) === expectedTotal();
     b.innerHTML = `<b>${label}</b> ${ok ? "" : "⚠"} ${e.rois.length} 框`;
     b.onclick = () => { roi.active = i; roi.sel = -1; renderTabs(); draw(); };
     box.appendChild(b);
@@ -446,19 +447,21 @@ function renderTabs() {
 
 function entry() { return roi.active >= 0 ? roi.entries[roi.active] : null; }
 
-// 图像检出的条数 ≠ 当前设置（分组×重复）时，给一条明确的提示 + 一键处理
+// 这一侧的图加起来框数 ≠ 分组×重复 时，给一条明确的提示 + 一键处理
 function updateWarn() {
   const box = $("roi-warn");
   const e = entry();
   if (!e) { box.classList.add("hidden"); box.innerHTML = ""; return; }
-  const want = e.expected || 0;
-  const got = e.rois.length;
+  const want = expectedTotal();
+  const got = sideBoxCount(e.side);
   if (!want || got === want) { box.classList.add("hidden"); box.innerHTML = ""; return; }
 
   const g = groupList().length;
+  const nImg = sideEntries(e.side).length;
   const canSet = got > 0 && g > 0 && got % g === 0;
   const diff = got - want;
-  let html = `这张图上检出 <b>${got}</b> 条泳道，当前设置是 <b>${want}</b> 条（${g} 组 × ${repeats()} 次）。`;
+  let html = `${sideLabel(e.side)} 这 ${nImg} 张图一共 <b>${got}</b> 个框，需要 <b>${want}</b> 个`
+           + `（${g} 组 × ${repeats()} 次）。`;
   if (diff > 0) {
     html += canSet
       ? ` <button id="w-use">按 ${got} 条计算（${g} 组 × ${got / g} 次）</button>`
@@ -474,15 +477,23 @@ function updateWarn() {
   if (use) use.onclick = () => {
     $("repeats").value = String(got / g);
     localStorage.setItem("wb_repeats", $("repeats").value);
-    roi.entries.forEach(x => { if (x.side === e.side) x.expected = got; });
     renderTabs(); draw();
   };
   const drop = $("w-drop");
   if (drop) drop.onclick = () => {
-    const idx = e.rois.map((r, i) => i).sort((a, b) => (e.snr[a] ?? 99) - (e.snr[b] ?? 99));
-    const kill = new Set(idx.slice(0, diff));
-    e.rois = e.rois.filter((_, i) => !kill.has(i));
-    e.snr = e.snr.filter((_, i) => !kill.has(i));
+    const ents = sideEntries(e.side);
+    const pool = [];
+    ents.forEach((ent, ei) => ent.rois.forEach((r, i) =>
+      pool.push({ ei, i, snr: ent.snr[i] ?? 99 })));
+    pool.sort((a, b) => a.snr - b.snr);
+    const kill = new Set(pool.slice(0, diff).map(p => p.ei + ":" + p.i));
+    ents.forEach((ent, ei) => {
+      const keep = ent.rois
+        .map((r, i) => ({ r, s: ent.snr[i], hit: kill.has(ei + ":" + i) }))
+        .filter(x => !x.hit);
+      ent.rois = keep.map(x => x.r);
+      ent.snr = keep.map(x => x.s);
+    });
     roi.sel = -1;
     draw(); renderTabs();
   };
@@ -546,10 +557,11 @@ function draw() {
     ctx.fillText(tag, x + 4, Math.max(fs, y - 6));
   });
 
-  const mismatch = e.rois.length !== (e.expected || e.rois.length);
+  const mismatch = sideBoxCount(e.side) !== expectedTotal();
   const weak = (e.snr || []).filter(v => v != null && v < 8).length;
   $("roi-info").textContent =
-    `${e.rois.length}/${e.expected || "?"} 框 · 行 y=${e.row} · 条带高 ${e.band_h}px` +
+    `${e.rois.length} 框（${sideLabel(e.side)} 共 ${sideBoxCount(e.side)}/${expectedTotal()}）` +
+    ` · 行 y=${e.row} · 条带高 ${e.band_h}px` +
     ` · 倾斜 ${e.tilt == null ? "-" : e.tilt + "°"}` +
     (e.markers ? ` · 已剔除 marker ${e.markers} 条` : "") +
     (weak ? ` · ${weak} 个弱/空框（红色编号）` : "");
@@ -740,17 +752,30 @@ $("btn-reset").onclick = () => {
 // ---------- 运行 ----------
 function collectRois() {
   const out = {};
-  const per = {};
   const sides = state.targets.map(t => t.id).concat(["r"]);
-  sides.forEach(s => { per[s] = perImage(s); });
-  for (const e of roi.entries) {
-    const key = e.side === "r" ? "reference" : ("target" + state.targets.findIndex(t => t.id === e.side));
+  sides.forEach(s => {
+    const key = s === "r" ? "reference" : ("target" + state.targets.findIndex(t => t.id === s));
     out[key] = out[key] || {};
-    const base = e.idx * (per[e.side] || 1);
-    e.rois.forEach((r, i) => {
-      out[key][String(base + i)] = { x: r[0], y: r[1], w: r[2], h: r[3] };
+    let base = 0;
+    sideEntries(s).forEach(e => {          // 按图片顺序连续编号：各图条数可以不同
+      e.rois.forEach((r, i) => {
+        out[key][String(base + i)] = { x: r[0], y: r[1], w: r[2], h: r[3] };
+      });
+      base += e.rois.length;
     });
-  }
+  });
+  return out;
+}
+
+// 每张图几条，回传给后端（保证前后端对"第几条属于哪张图"的理解一致）
+function collectLanes() {
+  const out = {};
+  const sides = state.targets.map(t => t.id).concat(["r"]);
+  sides.forEach(s => {
+    const key = s === "r" ? "reference" : ("target" + state.targets.findIndex(t => t.id === s));
+    const arr = sideEntries(s);
+    if (arr.length) out[key] = arr.map(e => e.rois.length);
+  });
   return out;
 }
 
@@ -761,13 +786,16 @@ $("btn-run").addEventListener("click", async () => {
     return;
   }
   for (const e of roi.entries) {
-    const want = e.expected || perImage(e.side);
-    if (e.rois.length !== want) {
-      setStatus(`${sideLabel(e.side)}：现在有 ${e.rois.length} 个框，需要 ${want} 个` +
-                `（分组数 × 重复次数 ÷ 图数）。请删掉多余的框或补上缺的，也可以改分组/重复次数后点“重新识别”。`, "err");
+    const got = sideBoxCount(e.side);
+    const want = expectedTotal();
+    if (got !== want) {
+      setStatus(`${sideLabel(e.side)}：这 ${sideEntries(e.side).length} 张图一共 ${got} 个框，` +
+                `需要 ${want} 个（分组数 × 重复次数）。请删掉多余的框或补上缺的，` +
+                `也可以改分组/重复次数后点“重新识别”。`, "err");
       roi.active = roi.entries.indexOf(e); renderTabs(); draw();
       return;
     }
+    break;
   }
 
   const btn = $("btn-run");
@@ -792,7 +820,8 @@ $("btn-run").addEventListener("click", async () => {
         groups: $("groups").value, repeats: repeats(),
         out_dir: $("out_dir").value.trim(),
         no_prism: !$("opt_prism").checked, detail: $("opt_detail").checked,
-        rois: roi.entries.length ? collectRois() : {}
+        rois: roi.entries.length ? collectRois() : {},
+        lanes: roi.entries.length ? collectLanes() : {}
       }
     };
     const res = await fetch("/api/run", { method: "POST", body: JSON.stringify(payload) });

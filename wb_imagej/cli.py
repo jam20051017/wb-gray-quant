@@ -140,6 +140,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rois", default=None,
                     help="手工取样框 JSON：{\"target\":{\"0\":{...}}, \"reference\":{...}}；"
                          "多目标时用 target0/target1…；给全了就不再自动识别")
+    ap.add_argument("--lanes", default=None,
+                    help="每张图的泳道数 JSON：{\"target\":[10,5], \"reference\":[15]}；"
+                         "不给则每张图各自自动识别（各图条数可以不同）")
     ap.add_argument("--roi-fit", default="global", choices=["global", "band"],
                     help="global=所有条带同尺寸框（默认，可比性最好）；band=每条带按自身大小")
     ap.add_argument("--no-figure", action="store_true", help="不生成条带展示图与柱状图")
@@ -202,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
                    images=[_abs(base, v) for v in _as_list(r_cfg.get("images", r_cfg.get("image")))],
                    band_row=r_cfg.get("band_row"),
                    rois=_parse_rois(r_cfg.get("rois")),
+                   lanes=r_cfg.get("lanes"),
                    mw=(r_cfg.get("condition") or {}).get("mw", ""),
                    cond=r_cfg.get("condition", {}))
 
@@ -213,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                 images=[_abs(base, v) for v in _as_list(t_cfg.get("images", t_cfg.get("image")))],
                 band_row=t_cfg.get("band_row"),
                 rois=_parse_rois(t_cfg.get("rois")),
+                lanes=t_cfg.get("lanes"),
                 mw=(t_cfg.get("condition") or {}).get("mw", ""),
                 cond=t_cfg.get("condition", {})))
     else:
@@ -243,11 +248,12 @@ def main(argv: list[str] | None = None) -> int:
                 nm, imgs = args.target_name, _split([spec])
             t_row = args.target_band_row if args.target_band_row is not None else args.band_row
             targets.append(dict(name=nm, images=imgs, band_row=t_row, rois=None,
+                                lanes=None,
                                 mw=mws.get(nm, (args.target_mw[0] if single and args.target_mw else "")),
                                 cond={}))
         ref = dict(name=args.reference_name, images=_split(args.reference),
                    band_row=(args.ref_band_row if args.ref_band_row is not None else args.band_row),
-                   rois=None, mw=args.ref_mw, cond={})
+                   rois=None, lanes=None, mw=args.ref_mw, cond={})
         groups = [g.strip() for g in args.groups.split(",") if g.strip()]
         repeats = args.repeats
         bit_mode = args.bit_mode
@@ -262,6 +268,22 @@ def main(argv: list[str] | None = None) -> int:
             for i in range(len(targets)):
                 if data.get(f"target{i}"):
                     targets[i]["rois"] = _parse_rois(data.get(f"target{i}"))
+
+        if args.lanes:
+            lraw = Path(args.lanes)
+            ltxt = lraw.read_text(encoding="utf-8") if lraw.exists() else args.lanes
+            ldata = json.loads(ltxt)
+
+            def _ints(v):
+                return [int(x) for x in v] if isinstance(v, (list, tuple)) else None
+
+            if ldata.get("reference"):
+                ref["lanes"] = _ints(ldata["reference"])
+            if ldata.get("target"):
+                targets[0]["lanes"] = _ints(ldata["target"])
+            for i in range(len(targets)):
+                if ldata.get(f"target{i}"):
+                    targets[i]["lanes"] = _ints(ldata[f"target{i}"])
 
     # 条件（分子量等）：没给就用默认
     for t in targets:
@@ -288,11 +310,11 @@ def main(argv: list[str] | None = None) -> int:
     common = dict(bit_mode=bit_mode, bg_mode=bg_mode, bg_radius=bg_radius,
                   roi_shape=roi_shape, roi_fit=roi_fit)
     reference = analyse(ref["images"], groups, repeats, band_row=ref["band_row"],
-                        rois=ref["rois"], **common)
+                        rois=ref["rois"], lane_counts=ref.get("lanes"), **common)
     results = []
     for t in targets:
         res = analyse(t["images"], groups, repeats, band_row=t["band_row"],
-                      rois=t["rois"], **common)
+                      rois=t["rois"], lane_counts=t.get("lanes"), **common)
         rt = ratios(res, reference, groups, repeats)
         results.append(dict(name=t["name"], result=res, ratio=rt,
                             stats=summary(rt, groups, repeats),
@@ -377,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
                     fig["chart"] = p
                 elif getattr(args, "chart_mode", "preview") == "prism":
                     fig["chart"] = chart_placeholder(
-                        out_dir / f"图_柱状_{nm}_占位.png", nm, f"Prism_{nm}.pzfx")
+                        out_dir / f"图_柱状_{nm}_占位.png", nm, "Prism_结果.pzfx")
                 else:
                     fig["chart"] = bar_chart(item["ratio"], groups, repeats, nm,
                                              ref["name"], out_dir / f"图_柱状_{nm}.png",
@@ -391,22 +413,17 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_prism:
         try:
             from .prism import build_tables, write_pzfx
+            # 默认**不带**模板：模板里的图形会引用它自己的数据表（如样例里的 P21），
+            # 打开时 Prism 会把这些表一起恢复出来。只写数据表最干净。
             tpl = args.prism_template
-            if not tpl:
-                pkg = Path(__file__).resolve().parent
-                for cand in ("样例.pzfx", "prism_style.pzfx", "sample.pzfx",
-                             pkg / "prism_style.pzfx"):
-                    if Path(cand).exists():
-                        tpl = cand
-                        break
+            tables: list = []
             for item in results:
-                nm = item["name"]
-                tables = build_tables(item["ratio"], groups, repeats, item["result"],
-                                      reference, nm, ref["name"])
-                prism_paths.append(write_pzfx(
-                    out_dir / f"Prism_{nm}.pzfx", tables,
-                    project=f"{nm}/{ref['name']}",
-                    date=str(meta.get("报告日期") or ""), template_source=tpl))
+                tables += build_tables(item["ratio"], groups, repeats, item["result"],
+                                       reference, item["name"], ref["name"])
+            prism_paths.append(write_pzfx(
+                out_dir / "Prism_结果.pzfx", tables,
+                project="、".join(t["name"] for t in results) + "/" + ref["name"],
+                date=str(meta.get("报告日期") or ""), template_source=tpl))
         except Exception as exc:
             print(f"[提示] Prism 工程生成失败（{exc}）")
 
@@ -427,13 +444,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.no_qc:
         qc_dir = Path(args.qc_dir) if args.qc_dir else Path(out).parent
-        made = []
+        made, used = [], set()
+
+        def qc(name, res, im, k):
+            stem = f"QC_{Path(im.path).stem}.png"
+            if stem in used:                     # 同一张图被两个蛋白共用时别互相覆盖
+                stem = f"QC_{name}_{Path(im.path).stem}.png"
+            used.add(stem)
+            return draw(res, qc_dir / stem, image_index=k)
+
         for item in results:
             res = item["result"]
             for k, im in enumerate(res.images):
-                made.append(draw(res, qc_dir / f"QC_{Path(im.path).stem}.png", image_index=k))
+                made.append(qc(item["name"], res, im, k))
         for k, im in enumerate(reference.images):
-            made.append(draw(reference, qc_dir / f"QC_{Path(im.path).stem}.png", image_index=k))
+            made.append(qc(ref["name"], reference, im, k))
         print("QC 叠加图：")
         for _p in made:
             print("   ", _p)

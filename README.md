@@ -57,13 +57,14 @@ python -m wb_imagej --config wb.json         # 按配置运行
 | `WB-结果分析_自动生成.xlsx` | **只有一张主表 Sheet1**，与厂家报告版式一致：条带灰度值、目的/内参比值、上样量、电泳及转膜条件，以及**表格内的两张配图**（条带展示图 A20、柱状图 D16，位置与厂家模板完全相同） |
 | `图_条带_<蛋白>.png` | 条带展示图（照厂家截图版式：白页 + 灰色膜片 + con/mod、蛋白名、50 kD），即表格左边那张 |
 | `图_柱状_<蛋白>.png` | 柱状图（mean ± SD + 显著性，Arial 粗体、黑/灰柱、Prism 同款），由工具内部直接绘制并嵌入表格 D16 |
-| `Prism_<蛋白>.pzfx` | **GraphPad Prism 工程**：原始数据已按 Column 表排好（列=分组，行=重复），另附一张条带灰度值表。双击打开 → `Graphs > Create New Graph` 即出柱状图 |
+| `Prism_结果.pzfx` | **GraphPad Prism 工程（一个文件装全部蛋白）**：每个目标蛋白一张表（`ETS1/GAPDH`、`ZDHHC7/GAPDH`…，列=分组、行=重复），打开时一起打开。双击 → `Graphs > Create New Graph` 即出柱状图 |
 | `QC_<图片名>.png` | ROI 叠加图：红框=取样框，框上标注 `重复-分组 灰度值`，蓝框=识别到的膜区域 |
 
 网页版默认输出到项目下的 `output/`（页面里可改绝对路径），单次运行只列出本次生成的文件。
 
 `--no-figure` 跳过两张配图，`--no-prism` 跳过 Prism 工程；`--prism-template 某.pzfx` 可指定样式模板
-（会把该文件的 `<Template>` 块带进来，默认自动找同目录的 `样例.pzfx`）。
+（会把该文件的 `<Template>` 块带进来）。**默认不套模板**：模板里的图形会引用它自己的数据表
+（比如厂家样例里的 P21），打开时 Prism 会把那张表一起恢复出来，所以只写数据表最干净。
 
 `--chart-mode prism` 时不放预览图，改为在 D16 放一个虚线占位框（提示"请在此粘贴 Prism 导出图"），
 等你在 Prism 里导出后覆盖即可——这样表格里出现的每一张图都来自 Prism 本身。
@@ -324,11 +325,11 @@ marker 泳道与样品交错，也不会被当成样品。
 
 **② 柱状图**（表格 D16）——正式出图交给 GraphPad Prism：
 
-* 工具会把数据写成 `Prism_<蛋白>.pzfx`：`ETS1/GAPDH` 表里列=con/mod、行=3 次重复，
-  另有一张条带灰度值表备查；用 `样例.pzfx` 的 `<Template>` 块保留了同样的默认样式。
+* 工具把数据写成**一个** `Prism_结果.pzfx`：有几个目标蛋白就有几张表
+  （`ETS1/GAPDH`、`ZDHHC7/GAPDH`…），表里列=分组、行=重复；不含条带灰度值表。
 * 打开 pzfx → 选中数据表 → `Create New Graph` → Column → 柱状图（mean ± SD）即成。
 * 这张图**由工具自己渲染并直接写进表格**：PIL 逐像素绘制（不依赖 matplotlib，任何环境都能出图），
-  样式对齐 Prism 默认输出——Arial 粗体、黑/灰柱、SD 误差线、Welch t 检验标星
+  样式对齐 Prism 默认输出——Arial 粗体、黑/灰柱、SD 误差线、左侧竖排"目的蛋白/内参"、Welch t 检验标星
   （`*` p<0.05 / `**` p<0.01 / `***` p<0.001 / `ns`），导出 1500×1720 供 300 dpi 打印；
   `--chart-points` 可叠加散点，`--chart-engine mpl` 可改用 matplotlib 渲染。
 
@@ -362,13 +363,14 @@ marker 泳道与样品交错，也不会被当成样品。
 | `--groups` / `--repeats` | `con,mod` / `3` | 分组顺序=泳道从左到右 |
 | `--target` | 1 张 | `--target 图.tif` 单目标；`--target NAME=图.tif` 可重复给多个目标蛋白 |
 | `--target-mw` | 空 | `--target-mw 50kDa`（单目标）或 `--target-mw NAME=50kDa`（多目标） |
-| `--reference` | 1 张 | **可给多张**（重复写或逗号分隔），用于同一蛋白分在多张膜上 |
+| `--reference` | 1 张 | **可给多张**（重复写或逗号分隔），用于同一蛋白分在多张膜上；各图条数可以不同（10+5） |
+| `--lanes` | 自动 | 每张图条数 JSON：`{"target":[10,5],"reference":[15]}`；不给则每张图各自识别 |
 | `--roi-fit` | `global` | `global` 同尺寸框；`band` 每条带按自身大小 |
 | `--rois` | 无 | 手工取样框 JSON：`{"target":{"0":{"x":..,"y":..,"w":..,"h":..}}, "reference":{...}}`；给全了就跳过自动识别 |
 | `--target-band-row` / `--ref-band-row` | 自动 | 手工指定条带行 |
 | `--no-figure` | 关 | 不生成两张配图 |
 | `--no-prism` | 关 | 不生成 Prism 工程 |
-| `--prism-template` | 自动 | 样式模板 .pzfx（带出 `<Template>` 块） |
+| `--prism-template` | 无 | 可选样式模板 .pzfx（带出 `<Template>` 块；会连模板里的表一起恢复，一般不用） |
 | `--panel-repeat` | `1` | 条带展示图用第几次重复 |
 | `--chart-points` | 关 | 柱状图叠加散点 |
 | `--chart-mode` | `preview` | `preview` 放同款预览图；`prism` 留占位框等 Prism 导出 |
