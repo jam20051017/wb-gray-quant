@@ -54,6 +54,28 @@ def _merge(ws, rng, value, **kw):
     return cell
 
 
+def _col_after_px(px: float) -> int:
+    """表格里放下一张 px 宽的图后，下一张图该从第几列开始（按实际列宽估算）。"""
+    acc, c = 0.0, 1
+    while acc < px and c < 60:
+        acc += 148.0 if c == 1 else (92.0 if c in (2, 3) else 64.0)
+        c += 1
+    return c
+
+
+def _img_rows(path, width_px: int) -> int:
+    """图片按给定宽度放进表格后大约占多少行（行高按 20px 估）。"""
+    if not path or not Path(path).exists():
+        return 0
+    try:
+        from PIL import Image as _PIL
+        with _PIL.open(path) as im:
+            w0, h0 = im.size
+    except Exception:
+        return 0
+    return int(round(h0 * width_px / max(w0, 1) / 20.0)) + 2
+
+
 def _inject_cache(path: Path, values: dict[tuple[int, int], float]) -> bool:
     """把公式单元格的计算结果写进 <v>。
 
@@ -137,9 +159,28 @@ def build_report(out_path: str | Path, *,
     R_H2, R_L2 = R_T2 + 1, R_T2 + 2         # 12, 13
     r_ratio0 = R_L2 + 1                     # 14
     r_ratio_last = r_ratio0 + k - 1
-    r_chart = r_ratio_last + 2              # 16
-    r_panel = r_ratio_last + 6              # 20
-    R_SAMPLE = max(31, r_chart + 15)        # 31
+    fig_top = r_ratio_last + 3              # 图区起始行（表格紧下方）
+
+    # 图区要占多少行：按图片真实比例算（行高 15pt ≈ 20px），上样量表跟着下移
+    ngroups = len(groups)
+    panel_w = 300 if ngroups <= 2 else 300 + (ngroups - 2) * 110
+    chart_w = 250
+    panel_rows = chart_rows = chart_step = 0
+    charts: list = []
+    panel = None
+    if figures:
+        if isinstance(figures, dict):
+            panel = figures.get("panel")
+            charts = [c for c in (figures.get("charts") or []) if c]
+        else:                               # 旧格式：[{panel, chart}, ...]
+            panel = figures[0].get("panel") if figures else None
+            charts = [f.get("chart") for f in figures if f.get("chart")]
+        panel_rows = _img_rows(panel, panel_w)
+        chart_rows = max([_img_rows(c, chart_w) for c in charts] or [0])
+        chart_step = chart_rows + 3 if charts else 0
+        n_band = (len(charts) + 1) // 2
+        chart_rows = n_band * chart_step
+    R_SAMPLE = max(31, fig_top + max(panel_rows, chart_rows) + 2)
     R_T3 = R_SAMPLE
     R_T4 = R_SAMPLE + 5                     # 36
     r_cond0 = R_T4 + 2                      # 38
@@ -228,7 +269,7 @@ def build_report(out_path: str | Path, *,
     gray_row(r_ref, reference_name, reference)
 
     # ---------- 比值 ----------
-    block_title(R_T2, "目的条带和内参条带比值")
+    block_title(R_T2, "内参灰度值和条带灰度值比值")
     header_rows(R_H2, R_L2)
     cache: dict[tuple[int, int], float] = {}
     for j, t in enumerate(targets):
@@ -250,7 +291,7 @@ def build_report(out_path: str | Path, *,
     # ---------- 上样量 ----------
     block_title(R_T3, "上样量")
     _style(ws[f"A{R_T3 + 1}"], bold=True, fill=FILL_DATA).value = "样品编号"
-    _style(ws[f"A{R_T3 + 2}"], bold=True, fill=FILL_DATA).value = "体积（uL)"
+    _style(ws[f"A{R_T3 + 2}"], bold=True, fill=FILL_DATA).value = "上样体积（uL）"
     for i, g in enumerate(groups):
         _style(ws.cell(row=R_T3 + 1, column=2 + i), bold=True, fill=FILL_DATA, fmt="@").value = g
         vol = meta.get("上样体积", 10)
@@ -262,7 +303,7 @@ def build_report(out_path: str | Path, *,
 
     # ---------- 电泳及转膜条件 ----------
     block_title(R_T4, "电泳及转膜条件")
-    heads = ["一抗名称", "分子量（kDa）", "分离胶浓度", "浓缩胶\n电泳电压（V）",
+    heads = ["一抗名称", "分子量（kDa）", "胶浓度", "浓缩胶\n电泳电压（V）",
              "分离胶\n电泳电压（V）", "转膜时间\n（恒流400mA）"]
     for i, h in enumerate(heads):
         _style(ws.cell(row=R_T4 + 1, column=1 + i), fill=FILL_DATA, wrap=True, fmt="@").value = h
@@ -292,7 +333,7 @@ def build_report(out_path: str | Path, *,
         cond_row(r_cond0 + i, t["name"], (t.get("cond") or {}))
     cond_row(r_cond0 + k, reference_name, (meta.get("reference_cond") or {}))
 
-    # ---------- 配图 ----------
+    # ---------- 配图：一张条带总图（左边）+ 柱状图两两并排（右边） ----------
     if figures:
         from openpyxl.drawing.image import Image as XLImage
 
@@ -305,16 +346,12 @@ def build_report(out_path: str | Path, *,
             im.height = int(h0 * width_px / max(w0, 1))
             ws.add_image(im, anchor)
 
-        first = figures[0] if figures else {}
-        _place(first.get("panel"), f"A{r_panel}", 300)
-        _place(first.get("chart"), f"D{r_chart}", 250)
-
-        # 第 2 个起的蛋白：图放在表格下方，每块占 16 行
-        base = r_cond_last + 4
-        for j, fig in enumerate(figures[1:], start=1):
-            top = base + (j - 1) * 16
-            _place(fig.get("panel"), f"A{top}", 300)
-            _place(fig.get("chart"), f"D{top}", 250)
+        _place(panel, f"A{fig_top}", panel_w)
+        base_col = _col_after_px(panel_w)
+        pos = (get_column_letter(base_col), get_column_letter(base_col + 4))
+        for i, ch in enumerate(charts):
+            band = i // 2
+            _place(ch, f"{pos[i % 2]}{fig_top + band * chart_step}", chart_w)
 
     # ---------- 附加明细页 ----------
     if extra_sheets:

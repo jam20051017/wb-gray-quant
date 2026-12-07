@@ -66,18 +66,17 @@ def _crop_band(res: ImageResult, repeat: int, group: str, aspect: float) -> np.n
     return img.data[y0:y0 + h, x0:x0 + w].astype(np.float64)
 
 
-def band_panel(target: ImageResult, reference: ImageResult,
-               target_name: str, reference_name: str,
-               groups: list[str], repeat: int,
-               out_path: str | Path,
-               target_mw: str = "", ref_mw: str = "") -> Path:
-    """条带展示图：完全照厂家截图排版。
+def band_panel_all(rows: list[tuple[str, ImageResult, str]],
+                   groups: list[str], repeat: int,
+                   out_path: str | Path) -> Path:
+    """条带展示图：**一行一个蛋白**，照厂家截图的版式。
 
-    白页 + 灰色膜片（膜面≈80 灰、条带压到近黑）+ 顶部 con/mod、左侧蛋白名、右侧分子量，
-    版式按截图的 432×179 等比例放大 3 倍绘制。
+    rows = [(蛋白名, 结果, 分子量文字), ...]，最后一行放内参。
+    行数随便多少，画布高度按行数自动长高。
     """
     k = 3
     tile_w, tile_h = 88 * k, 48 * k
+    gap_y = 20 * k
     aspect = tile_w / tile_h
     ncol = max(2, len(groups))
     if ncol == 2:                       # 与厂家截图完全一致的两列版式
@@ -87,26 +86,25 @@ def band_panel(target: ImageResult, reference: ImageResult,
         step = tile_w + 8 * k
         col_x = [116 * k + i * step for i in range(ncol)]
         W = int(col_x[-1] + tile_w + 116 * k)
-    H = 179 * k
+    n = max(1, len(rows))
+    row_y = [int(58 * k + i * (tile_h + gap_y)) for i in range(n)]
+    H = int(row_y[-1] + tile_h + 10 * k)
     mw_x = int(W - 96 * k)
-    row_y = [58 * k, 126 * k]
-    rows = [(target_name, target, _mw_text(target_mw)),
-            (reference_name, reference, _mw_text(ref_mw))]
 
     # 每张膜独立标定：膜面 → 80 灰，条带最暗处 → 0
-    def levels(ref: ImageResult, idx: int = 0) -> tuple[float, float]:
-        m = ref.detections[idx].band_rect
-        a = ref.images[idx].data[m.y:m.y2, m.x:m.x2].astype(np.float64)
+    def levels(res: ImageResult, idx: int = 0) -> tuple[float, float]:
+        m = res.detections[idx].band_rect
+        a = res.images[idx].data[m.y:m.y2, m.x:m.x2].astype(np.float64)
         lo = float(np.percentile(a, 0.3))
         hi = float(np.percentile(a, 60))
         return lo, max(hi, lo + 1.0)
 
-    def tile(arr: np.ndarray, ref: ImageResult, idx: int = 0) -> PILImage.Image:
-        lo, hi = levels(ref, idx)
+    def tile(arr: np.ndarray, res: ImageResult, idx: int = 0) -> PILImage.Image:
+        lo, hi = levels(res, idx)
         arr = ndi.median_filter(arr, size=3)                 # 去胶片颗粒
         # 抹平膜面亮度不均（大窗口均值当局部膜面亮度），再线性压到 0..80 灰
-        k = max(9, int(min(arr.shape) / 2) | 1)
-        bg = ndi.uniform_filter(arr, size=k)
+        kk = max(9, int(min(arr.shape) / 2) | 1)
+        bg = ndi.uniform_filter(arr, size=kk)
         arr = arr * (hi / np.maximum(bg, 1e-6))
         arr = np.clip((arr - lo) * 80.0 / (hi - lo), 0, 80)
         return PILImage.fromarray(arr.astype(np.uint8)).convert("RGB").resize(
@@ -118,7 +116,7 @@ def band_panel(target: ImageResult, reference: ImageResult,
     f_top = _font(int(15 * k))
     f_side = _font(int(19 * k))
 
-    # 顶部 con / mod
+    # 顶部各分组名
     for j, g in enumerate(groups):
         tw = dr.textlength(g, font=f_top)
         dr.text((col_x[j] + (tile_w - tw) / 2, int(20 * k)), g, fill="black", font=f_top)
@@ -132,8 +130,11 @@ def band_panel(target: ImageResult, reference: ImageResult,
         if mw:
             dr.text((mw_x, y + tile_h / 2 - 11 * k), mw, fill="black", font=f_side)
         # 条带片
+        by = res.by_group()
         for j, g in enumerate(groups):
-            b = res.by_group()[(repeat, g)]
+            b = by.get((repeat, g))
+            if b is None:
+                continue
             canvas.paste(tile(_crop_band(res, repeat, g, aspect), res, b.image_index),
                          (col_x[j], y))
 
@@ -141,6 +142,18 @@ def band_panel(target: ImageResult, reference: ImageResult,
     out.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out, dpi=(300, 300))
     return out
+
+
+def band_panel(target: ImageResult, reference: ImageResult,
+               target_name: str, reference_name: str,
+               groups: list[str], repeat: int,
+               out_path: str | Path,
+               target_mw: str = "", ref_mw: str = "") -> Path:
+    """单个蛋白的条带图（目标 + 内参两行）。多蛋白请用 band_panel_all。"""
+    return band_panel_all(
+        [(target_name, target, _mw_text(target_mw)),
+         (reference_name, reference, _mw_text(ref_mw))],
+        groups, repeat, out_path)
 
 
 # --------------------------------------------------------------------------- #
@@ -210,8 +223,10 @@ def _bar_chart_pil(ratio: dict, groups: list[str], repeats: int,
     sds = [float(np.nanstd(data[g], ddof=1)) if repeats > 1 else 0.0 for g in groups]
     top = max(m + s for m, s in zip(means, sds)) if means else 1.0
 
-    step = _nice_step(top * 1.18)
-    n_ticks = max(3, int(np.ceil(top * 1.18 / step)))
+    npairs = max(0, len(groups) - 1)
+    need = top * (1.20 + 0.11 * max(0, npairs - 1)) if top else 1.0
+    step = _nice_step(need)
+    n_ticks = max(3, int(np.ceil(need / step)))
     ymax = step * n_ticks
 
     img = PILImage.new("RGB", (W * S, H * S), "white")
@@ -286,24 +301,29 @@ def _bar_chart_pil(ratio: dict, groups: list[str], repeats: int,
                            fill="#2f2f2f", outline="white", width=1)
         dr.text((X(cx), Y(0) + 26 * S), g, font=f_xlab, fill="black", anchor="ma")
 
-    # ---- 显著性括号 ----
+    # ---- 显著性括号：相邻两组两两比较（与厂家图一致，逐级升高） ----
     if len(groups) >= 2 and repeats > 1:
-        try:
-            _, p = sstats.ttest_ind(data[groups[1]], data[groups[0]], equal_var=False)
-        except Exception:
-            p = 1.0
-        leg = 45 * S
-        yb = min(Y(min(top * 1.14, ymax * 0.90)), Y(ymax) + 80 * S - leg)
-        x1, x2 = X(centers[0]), X(centers[1])
-        dr.rectangle([x1 - 3 * S, yb, x1 + 3 * S, yb + leg], fill="black")
-        dr.rectangle([x2 - 3 * S, yb, x2 + 3 * S, yb + leg], fill="black")
-        dr.rectangle([x1 - 3 * S, yb - 3 * S, x2 + 3 * S, yb + 3 * S], fill="black")
-        dr.text(((x1 + x2) / 2, yb - 10 * S), _stars(p), font=f_star,
-                fill="black", anchor="ms")
+        leg = 40 * S
+        for i in range(len(groups) - 1):
+            try:
+                _, p = sstats.ttest_ind(data[groups[i + 1]], data[groups[i]],
+                                        equal_var=False)
+            except Exception:
+                p = 1.0
+            v = top * 1.10 + i * top * 0.11
+            yb = max(Y(min(v, ymax * 0.97)), Y(ymax) + 70 * S)
+            x1, x2 = X(centers[i]), X(centers[i + 1])
+            dr.rectangle([x1 - 3 * S, yb, x1 + 3 * S, yb + leg], fill="black")
+            dr.rectangle([x2 - 3 * S, yb, x2 + 3 * S, yb + leg], fill="black")
+            dr.rectangle([x1 - 3 * S, yb - 3 * S, x2 + 3 * S, yb + 3 * S], fill="black")
+            dr.text(((x1 + x2) / 2, yb - 8 * S), _stars(p), font=f_star,
+                    fill="black", anchor="ms")
 
     # ---- y 轴标题（竖排）：目的蛋白/内参 ----
+    # 刻度数字已经贴到画布左缘，所以先按标签实际宽度加一条左边距，再把标题放进去，
+    # 否则长名字（如 p-MLC2/GAPDH）会被裁掉、还会压住刻度。
     label = y_label
-    for fs in range(44, 20, -2):
+    for fs in range(44, 18, -2):
         f_axis = _font(fs * S, serif=False, bold=True)
         if dr.textlength(label, font=f_axis) <= (AX_Y - PLOT_T - 30) * S:
             break
@@ -311,8 +331,12 @@ def _bar_chart_pil(ratio: dict, groups: list[str], repeats: int,
     tmp = PILImage.new("RGBA", (tw + 20 * S, 60 * S), (255, 255, 255, 0))
     ImageDraw.Draw(tmp).text((10 * S, 6 * S), label, font=f_axis, fill="black")
     rot = tmp.rotate(90, expand=True)
-    img.paste(rot, (max(4, int((AX_X * S - rot.width) / 2)),
-                    int((Y(0) + Y(ymax)) / 2 - rot.height / 2)), rot)
+
+    pad = rot.width + 14 * S
+    final = PILImage.new("RGB", (W * S + pad, H * S), "white")
+    final.paste(img, (pad, 0))
+    final.paste(rot, (8 * S, int((Y(0) + Y(ymax)) / 2 - rot.height / 2)), rot)
+    img = final
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

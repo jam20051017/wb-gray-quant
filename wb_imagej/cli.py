@@ -457,33 +457,34 @@ def main(argv: list[str] | None = None) -> int:
     params[f"{ref['name']} 剔除 marker 泳道"] = reference.detection.markers_removed
 
     # ---------- 配图（每个目标蛋白一套） ----------
-    figures: list = []
+    figures: dict = {}
     out_dir = Path(args.out).parent
     if not args.no_figure:
         try:
-            from .figures import band_panel, bar_chart, chart_placeholder
+            from .figures import band_panel_all, bar_chart, chart_placeholder, _mw_text
+            rep_n = max(1, min(args.panel_repeat, repeats))
+            rows = [(item["name"], item["result"], _mw_text(item["cond"].get("mw", "")))
+                    for item in results]
+            rows.append((ref["name"], reference, _mw_text(ref["cond"].get("mw", ""))))
+            figures["panel"] = band_panel_all(
+                rows, groups, rep_n, out_dir / "图_条带.png")
+
+            charts = []
             for item in results:
                 nm = item["name"]
-                fig = {}
-                fig["panel"] = band_panel(
-                    item["result"], reference, nm, ref["name"], groups,
-                    repeat=max(1, min(args.panel_repeat, repeats)),
-                    out_path=out_dir / f"图_条带_{nm}.png",
-                    target_mw=item["cond"].get("mw", ""),
-                    ref_mw=ref["cond"].get("mw", ""))
                 if getattr(args, "chart_image", None):
                     p = Path(args.chart_image)
                     if not p.exists():
                         raise FileNotFoundError(f"找不到柱状图：{p}")
-                    fig["chart"] = p
+                    charts.append(p)
                 elif getattr(args, "chart_mode", "preview") == "prism":
-                    fig["chart"] = chart_placeholder(
-                        out_dir / f"图_柱状_{nm}_占位.png", nm, "Prism_结果.pzfx")
+                    charts.append(chart_placeholder(
+                        out_dir / f"图_柱状_{nm}_占位.png", nm, "Prism_结果.pzfx"))
                 else:
-                    fig["chart"] = bar_chart(item["ratio"], groups, repeats, nm,
-                                             ref["name"], out_dir / f"图_柱状_{nm}.png",
-                                             show_points=args.chart_points)
-                figures.append(fig)
+                    charts.append(bar_chart(
+                        item["ratio"], groups, repeats, nm, ref["name"],
+                        out_dir / f"图_柱状_{nm}.png", show_points=args.chart_points))
+            figures["charts"] = charts
         except Exception as exc:                      # 配图失败不影响主表
             print(f"[提示] 配图生成失败（{exc}），表格照常输出")
 
@@ -512,12 +513,13 @@ def main(argv: list[str] | None = None) -> int:
                        figures=figures)
     print(f"\n表格已生成：{out}")
     if figures:
-        names = []
-        for fig in figures:
-            for v in fig.values():
-                if v:
-                    names.append(Path(v).name)
-        print("表格内配图：" + "，".join(dict.fromkeys(names)))
+        if isinstance(figures, dict):
+            paths = [figures.get("panel")] + list(figures.get("charts") or [])
+        else:
+            paths = [v for fig in figures for v in fig.values()]
+        names = [Path(v).name for v in paths if v]
+        if names:
+            print("表格内配图：" + "，".join(dict.fromkeys(names)))
     if prism_paths:
         print("Prism 工程：" + "，".join(str(p) for p in prism_paths))
 
