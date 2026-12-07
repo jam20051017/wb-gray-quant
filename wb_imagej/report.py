@@ -284,8 +284,8 @@ def build_report(out_path: str | Path, *,
                 info.get("stack_v", 80), info.get("sep_v", 120),
                 info.get("transfer", "40min")]
         for i, v in enumerate(vals):
-            # 分子量/胶浓度/转膜时间是文本，两个电压仍是数值（两位小数）
-            fmt = "@" if i in (0, 1, 4) else "0.00"
+            # 分子量/胶浓度/转膜时间是文本；两个电压写整数（80 / 120）
+            fmt = "@" if i in (0, 1, 4) else "0"
             _style(ws.cell(row=row, column=2 + i), bold=False, fmt=fmt).value = v
 
     for i, t in enumerate(targets):
