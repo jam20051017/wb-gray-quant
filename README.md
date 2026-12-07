@@ -71,6 +71,8 @@ python -m wb_imagej --config wb.json         # 按配置运行
 
 表格里的数值格式：灰度值/比值保留两位小数，上样体积写整数，分离胶浓度写 `10%`，报告日期留空。
 
+数值完全重复（同一组的几次一模一样）说明同一块像素被量了两遍——工具会打印具体是哪几条、第几张图，并提示去掉重复图片/重叠框。
+
 需要溯源时加 `--detail`，会额外追加三个附页（默认不生成）：
 
 * `ImageJ测量明细`：每条带的 Selection X/Y/Width/Height、Area、Mean、Min、Max、IntDen、RawIntDen、背景 Mean、净 IntDen（ImageJ Results 表的全部列）

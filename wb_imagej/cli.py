@@ -306,6 +306,25 @@ def main(argv: list[str] | None = None) -> int:
         meta["检测指标"] = "、".join([t["name"] for t in targets] + [ref["name"]])
     meta["reference_cond"] = ref["cond"]
 
+    # 同一侧上传了重复的图片（同一个文件选了两次/复制了一份）= 必然量出重复数值
+    def _same_image_check(name, images):
+        import hashlib
+        seen = {}
+        for p in images:
+            try:
+                h = hashlib.md5(Path(p).read_bytes()).hexdigest()
+            except OSError:
+                continue
+            if h in seen:
+                print(f"[警告] {name}：{Path(p).name} 与 {Path(seen[h]).name} 是同一张图，"
+                      f"同一位置的条带会被量两遍，数值必然完全相同。请去掉重复的那张。")
+            else:
+                seen[h] = p
+
+    _same_image_check(ref["name"], ref["images"])
+    for t in targets:
+        _same_image_check(t["name"], t["images"])
+
     # ---------- 逐目标蛋白分析 ----------
     common = dict(bit_mode=bit_mode, bg_mode=bg_mode, bg_radius=bg_radius,
                   roi_shape=roi_shape, roi_fit=roi_fit)
@@ -347,6 +366,23 @@ def main(argv: list[str] | None = None) -> int:
     _dup_roi_check(ref["name"], reference.bands)
     for item in results:
         _dup_roi_check(item["name"], item["result"].bands)
+
+    # 两条带的净灰度连小数位都完全相同 = 量的是同一块像素（图重复/框重合/裁切重叠）
+    def _dup_value_check(name, res):
+        seen = {}
+        for b in res.bands:
+            seen.setdefault(round(b.net_intden, 6), []).append(b)
+        for _v, group in seen.items():
+            if len(group) > 1:
+                where = "、".join(
+                    f"第 {b.lane + 1} 条({b.group}/{b.repeat}，第 {b.image_index + 1} 张图)"
+                    for b in group)
+                print(f"[警告] {name}：{where} 的净灰度完全相同——说明量的是同一块像素。"
+                      f"常见原因：同一张图传了两次、两张图有重叠、或两个框叠在一起。")
+
+    _dup_value_check(ref["name"], reference)
+    for item in results:
+        _dup_value_check(item["name"], item["result"])
 
     # 一条带上几乎没有信号 = 空泳道，测出来的是背景，数值会彼此很像
     def _empty_check(name, res):

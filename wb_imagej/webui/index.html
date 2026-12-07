@@ -286,8 +286,24 @@ function bind(side, dropId, inputId, nameId) {
   });
 }
 
+function dedupeFiles(files) {
+  const seen = new Map();
+  const out = [];
+  let dup = 0;
+  for (const f of files) {
+    const key = `${f.name}|${f.size}|${f.lastModified}`;
+    if (seen.has(key)) { dup++; continue; }
+    seen.set(key, true);
+    out.push(f);
+  }
+  if (dup) {
+    setStatus(`同一张图被选了 ${dup + 1} 次，已自动去掉重复的，只算一张。`, "warn");
+  }
+  return out;
+}
+
 function setFiles(side, fileList) {
-  const files = Array.from(fileList);
+  const files = dedupeFiles(Array.from(fileList));
   if (side === "r") {
     state.ref.files = files;
     $("drop-r").classList.add("has");
