@@ -335,7 +335,8 @@ def _lane_peaks(prof: np.ndarray, expected: int | None, span: int,
 
 
 def _resolve_lanes(peaks: list[tuple[int, float]], expected: int | None,
-                   avoid: list[float] | None = None) -> list[int]:
+                   avoid: list[float] | None = None,
+                   stats: dict | None = None) -> list[int]:
     """把候选峰整理成最终泳道位置：
 
     1. 合并过近的峰（同一条带被切成两半 / 噪声双峰），保留峰高较大者；
@@ -376,6 +377,7 @@ def _resolve_lanes(peaks: list[tuple[int, float]], expected: int | None,
     def _free(i: int) -> bool:
         return not any(pos[i] - 2 <= a <= pos[i + 1] + 2 for a in av)
 
+    before_pad = len(pos)
     if expected and 2 <= len(pos) < expected and pit > 0:
         for _ in range(expected - len(pos)):
             d = np.diff(pos)
@@ -386,6 +388,9 @@ def _resolve_lanes(peaks: list[tuple[int, float]], expected: int | None,
                 break
             i = max(cand, key=lambda k: d[k])
             pos.insert(i + 1, (pos[i] + pos[i + 1]) / 2)
+    if stats is not None:
+        stats["padded"] = len(pos) - before_pad
+        stats["found"] = before_pad
     return [int(round(v)) for v in pos]
 
 
@@ -528,11 +533,12 @@ def _detect_once(img: GrayImage,
     hi_y = int(min(h, round(tilt_b + half_win + 1)))
     prof = flat[lo_y:hi_y].sum(axis=0)
 
+    lane_stats: dict = {}
     centers = _resolve_lanes(
         _lane_peaks(prof, expected_lanes,
                     int(xs.max() - xs.min()) if len(xs) else w,
                     exclude=markers, exclude_tol=max(8.0, band_h_hint * 0.75)),
-        expected_lanes, avoid=markers)
+        expected_lanes, avoid=markers, stats=lane_stats)
     tol_m = max(8.0, band_h_hint * 0.9)
     centers = [c for c in centers if not any(abs(c - m) <= tol_m for m in markers)]
     if expected_lanes and 2 <= len(centers) < expected_lanes:
@@ -747,6 +753,8 @@ def _detect_once(img: GrayImage,
                    row_y=[round(b["y"] + y0, 1) for b in blobs],
                    row_tilt_deg=round(row_tilt, 2),
                    lanes_found=len(lanes), candidates=total,
+                   padded=int(lane_stats.get("padded", 0)),
+                   peaks=int(lane_stats.get("found", len(lanes))),
                    flat=flat, tilt=(tilt_a, tilt_b)),
     )
 

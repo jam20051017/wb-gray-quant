@@ -69,6 +69,8 @@ python -m wb_imagej --config wb.json         # 按配置运行
 `--chart-mode prism` 时不放预览图，改为在 D16 放一个虚线占位框（提示"请在此粘贴 Prism 导出图"），
 等你在 Prism 里导出后覆盖即可——这样表格里出现的每一张图都来自 Prism 本身。
 
+表格里的数值格式：灰度值/比值保留两位小数，上样体积写整数，分离胶浓度写 `10%`，报告日期留空。
+
 需要溯源时加 `--detail`，会额外追加三个附页（默认不生成）：
 
 * `ImageJ测量明细`：每条带的 Selection X/Y/Width/Height、Area、Mean、Min、Max、IntDen、RawIntDen、背景 Mean、净 IntDen（ImageJ Results 表的全部列）

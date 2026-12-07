@@ -149,6 +149,11 @@ def analyse(paths, groups: list[str], repeats: int,
             det = detect_auto(img, expected_lanes=cnt, band_row=band_row,
                               roi_fit=roi_fit)
             n_all = int(det.debug.get("n_all") or len(det.lanes))
+            padded = int(det.debug.get("padded") or 0)
+            if padded:
+                print(f"[提示] {Path(paths[k]).name}: 这张膜只认出 {cnt - padded} 条，"
+                      f"已补 {padded} 个空泳道凑够 {cnt} 条；补出来的位置数值会很接近甚至相同，"
+                      f"请核对取样框，或把每张图的实际条数写进设置后重跑。")
             if n_all > cnt:
                 print(f"[提示] {Path(paths[k]).name}: 这条膜上检出 {n_all} 个条带位置，"
                       f"当前按 {cnt} 条计算。若实际就是 {n_all} 条，"

@@ -253,7 +253,12 @@ def build_report(out_path: str | Path, *,
     _style(ws[f"A{R_T3 + 2}"], bold=True, fill=FILL_DATA).value = "体积（uL)"
     for i, g in enumerate(groups):
         _style(ws.cell(row=R_T3 + 1, column=2 + i), bold=True, fill=FILL_DATA, fmt="@").value = g
-        _style(ws.cell(row=R_T3 + 2, column=2 + i), fill=FILL_DATA, fmt="0.00").value = meta.get("上样体积", 10)
+        vol = meta.get("上样体积", 10)
+        try:
+            vol = int(vol) if float(vol) == int(float(vol)) else float(vol)
+        except (TypeError, ValueError):
+            pass
+        _style(ws.cell(row=R_T3 + 2, column=2 + i), fill=FILL_DATA, fmt="0").value = vol
 
     # ---------- 电泳及转膜条件 ----------
     block_title(R_T4, "电泳及转膜条件")
@@ -262,13 +267,25 @@ def build_report(out_path: str | Path, *,
     for i, h in enumerate(heads):
         _style(ws.cell(row=R_T4 + 1, column=1 + i), fill=FILL_DATA, wrap=True, fmt="@").value = h
 
+    def _gel_text(v) -> str:
+        """分离胶浓度按"10%"这种写法显示（配置里 0.1 / 10 都认）。"""
+        if v is None or v == "":
+            return ""
+        try:
+            f = float(str(v).replace("%", "").strip())
+        except ValueError:
+            return str(v)
+        pct = f * 100 if f <= 1 else f
+        return f"{pct:g}%"
+
     def cond_row(row, name, info: dict):
         _style(ws.cell(row=row, column=1), bold=False).value = name
-        vals = [info.get("mw", ""), info.get("gel", 0.1), info.get("stack_v", 80),
-                info.get("sep_v", 120), info.get("transfer", "40min")]
+        vals = [info.get("mw", ""), _gel_text(info.get("gel", 0.1)),
+                info.get("stack_v", 80), info.get("sep_v", 120),
+                info.get("transfer", "40min")]
         for i, v in enumerate(vals):
-            # 分子量/转膜时间是文本，其余数值统一两位小数
-            fmt = "@" if i in (0, 4) else "0.00"
+            # 分子量/胶浓度/转膜时间是文本，两个电压仍是数值（两位小数）
+            fmt = "@" if i in (0, 1, 4) else "0.00"
             _style(ws.cell(row=row, column=2 + i), bold=False, fmt=fmt).value = v
 
     for i, t in enumerate(targets):

@@ -332,6 +332,40 @@ def main(argv: list[str] | None = None) -> int:
     for item in results:
         _dup_check(item["name"], item["result"].bands)
 
+    # 两个框坐标完全一样 = 同一个位置被量了两次（框重叠/重复补位），数值必然相同
+    def _dup_roi_check(name, bands):
+        seen = {}
+        for b in bands:
+            key = (b.image_index, b.roi.x, b.roi.y, b.roi.w, b.roi.h)
+            seen.setdefault(key, []).append(b)
+        for key, group in seen.items():
+            if len(group) > 1:
+                where = "、".join(f"第 {b.lane + 1} 条({b.group}/{b.repeat})" for b in group)
+                print(f"[警告] {name}：{where} 的取样框完全重合，灰度值会一模一样；"
+                      f"请在网页第 2 步把重复的框拖开或删掉后重跑。")
+
+    _dup_roi_check(ref["name"], reference.bands)
+    for item in results:
+        _dup_roi_check(item["name"], item["result"].bands)
+
+    # 一条带上几乎没有信号 = 空泳道，测出来的是背景，数值会彼此很像
+    def _empty_check(name, res):
+        for k, im in enumerate(res.images):
+            bs = [b for b in res.bands if b.image_index == k]
+            if len(bs) < 2:
+                continue
+            mx = max(b.gray for b in bs)
+            weak = [b for b in bs if mx and b.gray < mx * 0.05]
+            if len(weak) >= 2:
+                lanes = "、".join(str(b.lane + 1) for b in weak)
+                print(f"[警告] {name} 第 {k + 1} 张图：第 {lanes} 条几乎没有信号"
+                      f"（空泳道，或框没压住条带），这些位置测到的是背景、数值会彼此相近。"
+                      f"请拖一下框，或把这张图的条数改对。")
+
+    _empty_check(ref["name"], reference)
+    for item in results:
+        _empty_check(item["name"], item["result"])
+
     # 控制台摘要
     for item in results:
         print(f"\n=== {item['name']} ===")
