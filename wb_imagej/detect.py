@@ -552,6 +552,9 @@ def _detect_once(img: GrayImage,
     # 每条泳道的横向范围用"与相邻峰的中点"划分，避免固定窗口把条带切掉半边、
     # 导致重心被拉向窗口中心（这会让框系统性偏移十几个像素）。
     sensors = np.array(centers, dtype=float)
+    pitch = (float(np.median(np.diff(np.sort(sensors)))) if sensors.size >= 2
+             else float(band_h_hint) * 2.0)
+    pitch = max(pitch, 6.0)
     if sensors.size >= 2:
         edges = np.concatenate([[sensors[0] - (sensors[1] - sensors[0]) / 2],
                                 (sensors[:-1] + sensors[1:]) / 2,
@@ -588,6 +591,13 @@ def _detect_once(img: GrayImage,
         tot = float(wgt.sum())
         cy = lo_y + float((yy * wgt).sum() / tot)
         cxx = xa + float((xx * wgt).sum() / tot)
+
+        # 空泳道（补位出来的位置）不要"借"隔壁条带的连通块：那样两条泳道会得到
+        # 同一个重心、同一个框，量出来数值完全一样。偏离超过 1/3 间距就当空泳道。
+        if abs(cxx - cx) > max(6.0, pitch * 0.35):
+            blobs.append(dict(x=float(cx), y=float(tilt_b), peak=0.0,
+                              w=int(band_h_hint * 2), h=int(band_h_hint), snr=0.0))
+            continue
 
         # 尺寸：水平/竖直剖面的半高全宽（比阈值包围盒稳得多）
         cx_i = int(np.clip(round(cxx) - xa, 0, win.shape[1] - 1))

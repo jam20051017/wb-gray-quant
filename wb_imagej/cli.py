@@ -373,12 +373,21 @@ def main(argv: list[str] | None = None) -> int:
         for b in res.bands:
             seen.setdefault(round(b.net_intden, 6), []).append(b)
         for _v, group in seen.items():
-            if len(group) > 1:
-                where = "、".join(
-                    f"第 {b.lane + 1} 条({b.group}/{b.repeat}，第 {b.image_index + 1} 张图)"
-                    for b in group)
-                print(f"[警告] {name}：{where} 的净灰度完全相同——说明量的是同一块像素。"
-                      f"常见原因：同一张图传了两次、两张图有重叠、或两个框叠在一起。")
+            if len(group) < 2:
+                continue
+            where = "、".join(
+                f"第 {b.lane + 1} 条({b.group}/{b.repeat}，第 {b.image_index + 1} 张图"
+                f"，框 {b.roi.x},{b.roi.y},{b.roi.w},{b.roi.h})"
+                for b in group)
+            same_img = len({b.image_index for b in group}) == 1
+            same_roi = len({(b.roi.x, b.roi.y, b.roi.w, b.roi.h) for b in group}) == 1
+            if same_img and same_roi:
+                why = "同一个位置被框了两次（框叠在一起）"
+            elif same_img:
+                why = "同一张图上两个不同的框量到了同一块条带"
+            else:
+                why = "不同图片在对应位置的像素完全相同（两张图是同一份内容，或有重叠）"
+            print(f"[警告] {name}：{where} 的净灰度完全相同——{why}。")
 
     _dup_value_check(ref["name"], reference)
     for item in results:

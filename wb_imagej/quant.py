@@ -152,8 +152,9 @@ def analyse(paths, groups: list[str], repeats: int,
             padded = int(det.debug.get("padded") or 0)
             if padded:
                 print(f"[提示] {Path(paths[k]).name}: 这张膜只认出 {cnt - padded} 条，"
-                      f"已补 {padded} 个空泳道凑够 {cnt} 条；补出来的位置数值会很接近甚至相同，"
-                      f"请核对取样框，或把每张图的实际条数写进设置后重跑。")
+                      f"已补 {padded} 个空泳道凑够 {cnt} 条；补出来的位置是空白，"
+                      f"测到的是背景（数值很低），请核对取样框，"
+                      f"或把每张图的实际条数写进设置后重跑。")
             if n_all > cnt:
                 print(f"[提示] {Path(paths[k]).name}: 这条膜上检出 {n_all} 个条带位置，"
                       f"当前按 {cnt} 条计算。若实际就是 {n_all} 条，"

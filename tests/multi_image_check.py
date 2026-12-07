@@ -68,6 +68,18 @@ def main():
     print(f"三张图：{got3}，合计 {len(res3.bands)}")
     ok &= got3 == [6, 8, 7] and len(res3.bands) == 21
 
+    # 图上只有 5 条，却按 6 条算：补出来的空泳道不能"借"隔壁条带的框
+    arr5, margin, gap, H, W = make_membrane(n_lanes=5, seed=3)
+    p6 = out / "five.tif"
+    Image.fromarray(arr5).save(p6)
+    res5 = analyse([p6], ["con", "mod"], 3)
+    rois = [(b.roi.x, b.roi.y, b.roi.w, b.roi.h) for b in res5.bands]
+    vals = [round(b.net_intden, 6) for b in res5.bands]
+    dup_roi = len(rois) != len(set(rois))
+    dup_val = len(vals) != len(set(vals))
+    print(f"5 条图按 6 条算：框重合={dup_roi}，数值重复={dup_val}")
+    ok &= not dup_roi and not dup_val
+
     print("通过" if ok else "失败")
     return 0 if ok else 1
 
