@@ -163,7 +163,7 @@ def build_report(out_path: str | Path, *,
     r_ratio0 = R_L2 + 1
     r_ratio_last = r_ratio0 + k - 1
 
-    panel_w = 340
+    panel_w = 560
     panel = None
     if figures:
         if isinstance(figures, dict):

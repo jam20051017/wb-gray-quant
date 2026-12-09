@@ -84,12 +84,12 @@ def _row_strip(res: ImageResult, repeat: int, groups: list[str],
     for idx in sorted({b.image_index for _j, b in items}):
         lbs = [(j, b) for j, b in items if b.image_index == idx]
         im = res.images[idx]
-        x0 = max(0, min(b.roi.x for _j, b in lbs) - 8)
-        x1 = min(im.width, max(b.roi.x + b.roi.w for _j, b in lbs) + 8)
+        x0 = max(0, min(b.roi.x for _j, b in lbs) - 6)
+        x1 = min(im.width, max(b.roi.x + b.roi.w for _j, b in lbs) + 6)
         cy = float(np.median([b.roi.y + b.roi.h / 2 for _j, b in lbs]))
         hh = float(max(b.roi.h for _j, b in lbs))
-        y0 = max(0, int(round(cy - hh * 1.15)))
-        y1 = min(im.height, int(round(cy + hh * 1.15)))
+        y0 = max(0, int(round(cy - hh * 0.95)))
+        y1 = min(im.height, int(round(cy + hh * 0.95)))
         if x1 - x0 < 4 or y1 - y0 < 4:
             continue
         arr = im.data[y0:y1, x0:x1].astype(np.float64)
@@ -138,8 +138,8 @@ def band_panel_all(rows: list[tuple[str, ImageResult, str]],
     rows = [(蛋白名, 结果, 分子量文字), ...]，最后一行放内参。
     """
     k = 3
-    tile_h = 48 * k
-    gap_y = 20 * k
+    tile_h = 54 * k
+    gap_y = 18 * k
     lane_w = 100 * k
     ncol = max(2, len(groups))
     strip_x0 = 116 * k
