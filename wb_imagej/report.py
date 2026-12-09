@@ -12,7 +12,7 @@ from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
 from .quant import ImageResult
@@ -145,16 +145,19 @@ def build_report(out_path: str | Path, *,
     k = len(targets)
 
     wb = Workbook()
+    # 默认字体也设成宋体，否则没显式设置的空单元格是 Calibri（跟厂家文件不一致）
+    try:
+        wb._named_styles["Normal"].font = Font(name=FONT, size=11)
+    except Exception:
+        pass
     ws = wb.active
     ws.title = "Sheet1"
-    ws.sheet_view.showGridLines = False
-    ws.sheet_view.zoomScale = 85
+    # 版式照厂家文件：默认列宽、100% 缩放、网格线保持显示
 
     ncol = len(groups) * repeats
     last_col = get_column_letter(1 + ncol)
-    for i, letter in enumerate([get_column_letter(c) for c in range(1, 1 + ncol)],
-                              start=1):
-        ws.column_dimensions[letter].width = COL_A_W if letter == "A" else COL_W_DEFAULT
+    ws.sheet_format.defaultColWidth = 11.0
+    ws.column_dimensions["A"].width = 14.5      # 放得下"检测指标/样品编号"，别被裁掉
 
     # ---------- 行布局（与厂家「WB-结果分析.xlsx」逐行一致） ----------
     R_T1, R_H1, R_L1 = 6, 7, 8
@@ -183,11 +186,9 @@ def build_report(out_path: str | Path, *,
 
     last_merge_col = max(last_col, "H")
     ws.row_dimensions[1].height = 28.2
-    for r in (R_T1, R_H1, R_T2, R_H2):
+    for r in (R_T1, R_T2):
         ws.row_dimensions[r].height = 25.8
-    for r in (R_L1, R_L2):
-        ws.row_dimensions[r].height = 19.0
-    ws.row_dimensions[R_T4].height = 43.2
+    ws.row_dimensions[R_T4 + 1].height = 43.2
 
     # ---------- 抬头 ----------
     _merge(ws, f"A1:{last_merge_col}1", "WB检测报告", size=22, bold=True, color=RED)
@@ -419,15 +420,15 @@ def build_report(out_path: str | Path, *,
         par.column_dimensions["A"].width = 34
         par.column_dimensions["B"].width = 70
 
-    # ---------- 页面设置：保证别人打开/打印时整张表都在视野内 ----------
-    ws.print_area = f"A1:{last_col}{r_cond_last}"
-    ws.page_setup.orientation = "portrait"
-    ws.page_setup.paperSize = ws.PAPERSIZE_A4
-    ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 0
-    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
-    ws.print_options.horizontalCentered = True
-    ws.freeze_panes = None
+    # 空单元格默认字体是 Calibri，厂家文件里是宋体 11；
+    # 统一刷一遍（只改字体名/字号，不动加粗和颜色）
+    for row in ws.iter_rows(min_row=1, max_row=max(ws.max_row, r_cond_last + 2),
+                            max_col=column_index_from_string(last_merge_col)):
+        for c in row:
+            f = c.font
+            if f.name != FONT:
+                c.font = Font(name=FONT, size=f.sz or 11, bold=f.bold,
+                              color=f.color, italic=f.italic)
 
     try:
         wb.calculation.fullCalcOnLoad = True

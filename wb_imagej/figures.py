@@ -151,8 +151,8 @@ def band_panel_all(rows: list[tuple[str, ImageResult, str]],
     rows = [(蛋白名, 结果, 分子量文字), ...]，最后一行放内参。
     """
     k = 3
-    tile_h = 54 * k
-    gap_y = 18 * k
+    tile_h = 48 * k
+    gap_y = 20 * k
     lane_w = 100 * k
     ncol = max(2, len(groups))
     strip_x0 = 116 * k
