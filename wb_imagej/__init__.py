@@ -5,7 +5,7 @@
     from wb_imagej import analyse, ratios, build_report
 """
 
-__version__ = "1.10.2"
+__version__ = "1.10.4"
 
 from .imagej import GrayImage, Rect, measure, read_image, background_level, net_intden
 from .detect import detect_bands, Detection, Band

@@ -24,8 +24,10 @@ FILL_LABEL = PatternFill("solid", fgColor="FFBCF1FE")
 FILL_DATA = PatternFill("solid", fgColor="FFFFFF00")
 RED = "FFFF0000"
 
-COL_W = {"A": 20.38, "B": 13.37, "C": 13.14, "D": 13.91,
-         "E": 13.26, "F": 12.06, "G": 14.03, "H": 8.05}
+# A 列放"检测指标/样品编号"，其余数据列统一宽度：
+# 早期版本 H 列固定 8.05（为了标题合并到 H），列数一多数字就被压成 ######。
+COL_A_W = 20.38
+COL_W_DEFAULT = 11.6
 
 
 def _style(cell, *, size=11, bold=False, color=None, fill=None,
@@ -152,7 +154,7 @@ def build_report(out_path: str | Path, *,
     last_col = get_column_letter(1 + ncol)
     for i, letter in enumerate([get_column_letter(c) for c in range(1, 1 + ncol)],
                               start=1):
-        ws.column_dimensions[letter].width = COL_W.get(letter, 12.5)
+        ws.column_dimensions[letter].width = COL_A_W if letter == "A" else COL_W_DEFAULT
 
     # ---------- 行布局（与厂家「WB-结果分析.xlsx」逐行一致） ----------
     R_T1, R_H1, R_L1 = 6, 7, 8
@@ -200,14 +202,13 @@ def build_report(out_path: str | Path, *,
     _merge(ws, "A3", "*标本数量", bold=True, fill=FILL_LABEL)
     _merge(ws, "B3:C3", meta.get("标本数量", ""))
     _merge(ws, "D3", "*指标数量", bold=True, fill=FILL_LABEL)
-    _merge(ws, "E3", meta.get("指标数量", k + 1))
+    _merge(ws, "E3", meta.get("指标数量", ""))
     _merge(ws, "F3", "报告日期", bold=True, fill=FILL_LABEL)
     _merge(ws, f"G3:{last_merge_col}3", meta.get("报告日期") or "")
 
     names = [t["name"] for t in targets] + [reference_name]
     _merge(ws, "A4", "*检测指标", bold=True, fill=FILL_LABEL)
-    _merge(ws, f"B4:{last_merge_col}4",
-           meta.get("检测指标") or "、".join(names))
+    _merge(ws, f"B4:{last_merge_col}4", meta.get("检测指标") or "")
 
     _merge(ws, f"A5:{last_merge_col}5",
            "*标本灰度值（以Image软件取值。灰度值取值误差较大，以下数据仅供参考！）",

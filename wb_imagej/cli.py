@@ -252,6 +252,11 @@ def main(argv: list[str] | None = None) -> int:
                    rois=None, lanes=None, mw=args.ref_mw, cond={})
         groups = [g.strip() for g in args.groups.split(",") if g.strip()]
         repeats = args.repeats
+        num_like = [g for g in groups if g.isdigit()]
+        if num_like and len(groups) > len(num_like):
+            print(f"[提示] 分组里有纯数字 {num_like}，看起来像把「重复次数」写进了分组；"
+                  f"分组只填样品名（如 con,mod），重复次数用 --repeats 单独给。"
+                  f"若确实有个组叫 {'/'.join(num_like)}，忽略这条提示即可。")
         bit_mode = args.bit_mode
         if args.rois:
             raw = Path(args.rois)
@@ -298,8 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     ref_cond.setdefault("transfer", "40min")
     ref["cond"] = ref_cond
 
-    if not meta.get("检测指标"):
-        meta["检测指标"] = "、".join([t["name"] for t in targets] + [ref["name"]])
+    # 抬头里的「指标数量 / 检测指标」默认留空，由使用者自己填（照厂家新模板）
     meta["reference_cond"] = ref["cond"]
 
     # 同一侧上传了重复的图片（同一个文件选了两次/复制了一份）= 必然量出重复数值
