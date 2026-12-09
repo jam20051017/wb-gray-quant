@@ -79,18 +79,31 @@ def _row_strip(res: ImageResult, repeat: int, groups: list[str],
     if not items:
         return None, {}
 
-    # 按图片分组，一段一张图
-    segs = []
+    # 先按图片分组算横向范围，再按"目标宽高比"定裁切高度（避免拉伸变形）
+    raw = []
     for idx in sorted({b.image_index for _j, b in items}):
         lbs = [(j, b) for j, b in items if b.image_index == idx]
         im = res.images[idx]
         x0 = max(0, min(b.roi.x for _j, b in lbs) - 6)
         x1 = min(im.width, max(b.roi.x + b.roi.w for _j, b in lbs) + 6)
+        if x1 - x0 < 4:
+            continue
         cy = float(np.median([b.roi.y + b.roi.h / 2 for _j, b in lbs]))
         hh = float(max(b.roi.h for _j, b in lbs))
-        y0 = max(0, int(round(cy - hh * 0.95)))
-        y1 = min(im.height, int(round(cy + hh * 0.95)))
-        if x1 - x0 < 4 or y1 - y0 < 4:
+        raw.append((idx, x0, x1, cy, hh, im))
+    if not raw:
+        return None, {}
+
+    total_x = float(sum(x1 - x0 for _i, x0, x1, _c, _h, _m in raw))
+    target_aspect = strip_w / max(strip_h, 1)
+    crop_h = int(round(total_x / max(target_aspect, 0.5)))
+    crop_h = max(crop_h, int(round(0.95 * max(r[4] for r in raw))))
+
+    segs = []
+    for idx, x0, x1, cy, _hh, im in raw:
+        y0 = max(0, int(round(cy - crop_h / 2)))
+        y1 = min(im.height, int(round(cy + crop_h / 2)))
+        if y1 - y0 < 4:
             continue
         arr = im.data[y0:y1, x0:x1].astype(np.float64)
 

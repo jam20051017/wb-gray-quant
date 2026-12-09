@@ -23,9 +23,9 @@ def build_ppt(out_path: str | Path, image: str | Path,
     prs.slide_height = Emu(6858000)      # 7.5 in
     slide = prs.slides.add_slide(prs.slide_layouts[6])   # 空白版式
 
-    # 留 4% 边距，按原图比例缩放居中
-    max_w = int(prs.slide_width * 0.92)
-    max_h = int(prs.slide_height * 0.92)
+    # 几乎铺满整页（只留 2% 边距），按原图比例缩放居中
+    max_w = int(prs.slide_width * 0.98)
+    max_h = int(prs.slide_height * 0.98)
     from PIL import Image
     with Image.open(img) as im:
         w0, h0 = im.size
