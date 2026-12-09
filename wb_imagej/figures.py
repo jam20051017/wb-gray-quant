@@ -66,77 +66,110 @@ def _crop_band(res: ImageResult, repeat: int, group: str, aspect: float) -> np.n
     return img.data[y0:y0 + h, x0:x0 + w].astype(np.float64)
 
 
+def _row_strip(res: ImageResult, repeat: int, groups: list[str],
+               strip_w: int, strip_h: int) -> tuple[PILImage.Image | None, dict[int, float]]:
+    """把一个蛋白在某次重复里的所有泳道，取成**一条连续**的膜片（不切开）。
+
+    返回 (膜片, {组序号: 该组在膜片上的相对位置 0~1})。
+    一个蛋白分在多张图时，按图的顺序把各段横向接起来（接缝处不留白）。
+    """
+    by = res.by_group()
+    items = [(j, by.get((repeat, g))) for j, g in enumerate(groups)]
+    items = [(j, b) for j, b in items if b is not None]
+    if not items:
+        return None, {}
+
+    # 按图片分组，一段一张图
+    segs = []
+    for idx in sorted({b.image_index for _j, b in items}):
+        lbs = [(j, b) for j, b in items if b.image_index == idx]
+        im = res.images[idx]
+        x0 = max(0, min(b.roi.x for _j, b in lbs) - 8)
+        x1 = min(im.width, max(b.roi.x + b.roi.w for _j, b in lbs) + 8)
+        cy = float(np.median([b.roi.y + b.roi.h / 2 for _j, b in lbs]))
+        hh = float(max(b.roi.h for _j, b in lbs))
+        y0 = max(0, int(round(cy - hh * 1.15)))
+        y1 = min(im.height, int(round(cy + hh * 1.15)))
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            continue
+        arr = im.data[y0:y1, x0:x1].astype(np.float64)
+
+        # 每张膜独立标定：膜面 → 80 灰、条带 → 近黑，抹平亮度不均
+        m = res.detections[idx].band_rect
+        patch = im.data[m.y:m.y2, m.x:m.x2].astype(np.float64)
+        lo = float(np.percentile(patch, 0.3))
+        hi = max(float(np.percentile(patch, 60)), lo + 1.0)
+        arr = ndi.median_filter(arr, size=3)
+        kk = max(9, int(min(arr.shape) / 2) | 1)
+        bg = ndi.uniform_filter(arr, size=kk)
+        arr = arr * (hi / np.maximum(bg, 1e-6))
+        arr = np.clip((arr - lo) * 80.0 / (hi - lo), 0, 80)
+        segs.append((idx, x0, x1, arr.astype(np.uint8)))
+    if not segs:
+        return None, {}
+
+    total = float(sum(x1 - x0 for _i, x0, x1, _a in segs))
+    frac: dict[int, float] = {}
+    off = 0.0
+    for idx, x0, x1, _a in segs:
+        for j, b in items:
+            if b.image_index == idx:
+                frac[j] = (off + (b.roi.x + b.roi.w / 2 - x0)) / total
+        off += x1 - x0
+
+    parts = []
+    for _idx, _x0, _x1, arr in segs:
+        im = PILImage.fromarray(arr).convert("RGB")
+        w = max(1, int(round(im.width * strip_h / max(im.height, 1))))
+        parts.append(im.resize((w, strip_h), PILImage.LANCZOS))
+    strip = PILImage.new("RGB", (max(1, sum(p.width for p in parts)), strip_h), "white")
+    x = 0
+    for part in parts:
+        strip.paste(part, (x, 0))
+        x += part.width
+    return strip.resize((strip_w, strip_h), PILImage.LANCZOS), frac
+
+
 def band_panel_all(rows: list[tuple[str, ImageResult, str]],
                    groups: list[str], repeat: int,
                    out_path: str | Path) -> Path:
-    """条带展示图：**一行一个蛋白**，照厂家截图的版式。
+    """条带展示图：一行一个蛋白，每行是**一整条**连续膜片（不切成一格一格）。
 
     rows = [(蛋白名, 结果, 分子量文字), ...]，最后一行放内参。
-    行数随便多少，画布高度按行数自动长高。
     """
     k = 3
-    tile_w, tile_h = 88 * k, 48 * k
+    tile_h = 48 * k
     gap_y = 20 * k
-    aspect = tile_w / tile_h
+    lane_w = 100 * k
     ncol = max(2, len(groups))
-    if ncol == 2:                       # 与厂家截图完全一致的两列版式
-        col_x = [116 * k, 204 * k]
-        W = 432 * k
-    else:                               # 3 组以上：向右等距排开
-        step = tile_w + 8 * k
-        col_x = [116 * k + i * step for i in range(ncol)]
-        W = int(col_x[-1] + tile_w + 116 * k)
+    strip_x0 = 116 * k
+    strip_w = ncol * lane_w - 8 * k
+    W = int(strip_x0 + strip_w + 116 * k)
     n = max(1, len(rows))
     row_y = [int(58 * k + i * (tile_h + gap_y)) for i in range(n)]
     H = int(row_y[-1] + tile_h + 10 * k)
     mw_x = int(W - 96 * k)
 
-    # 每张膜独立标定：膜面 → 80 灰，条带最暗处 → 0
-    def levels(res: ImageResult, idx: int = 0) -> tuple[float, float]:
-        m = res.detections[idx].band_rect
-        a = res.images[idx].data[m.y:m.y2, m.x:m.x2].astype(np.float64)
-        lo = float(np.percentile(a, 0.3))
-        hi = float(np.percentile(a, 60))
-        return lo, max(hi, lo + 1.0)
-
-    def tile(arr: np.ndarray, res: ImageResult, idx: int = 0) -> PILImage.Image:
-        lo, hi = levels(res, idx)
-        arr = ndi.median_filter(arr, size=3)                 # 去胶片颗粒
-        # 抹平膜面亮度不均（大窗口均值当局部膜面亮度），再线性压到 0..80 灰
-        kk = max(9, int(min(arr.shape) / 2) | 1)
-        bg = ndi.uniform_filter(arr, size=kk)
-        arr = arr * (hi / np.maximum(bg, 1e-6))
-        arr = np.clip((arr - lo) * 80.0 / (hi - lo), 0, 80)
-        return PILImage.fromarray(arr.astype(np.uint8)).convert("RGB").resize(
-            (tile_w, tile_h), PILImage.LANCZOS)
-
     canvas = PILImage.new("RGB", (W, H), "white")
     dr = ImageDraw.Draw(canvas)
-
     f_top = _font(int(15 * k))
     f_side = _font(int(19 * k))
 
-    # 顶部各分组名
+    # 顶部各分组名：按膜片等分位置居中
     for j, g in enumerate(groups):
+        cx = strip_x0 + strip_w * (j + 0.5) / ncol
         tw = dr.textlength(g, font=f_top)
-        dr.text((col_x[j] + (tile_w - tw) / 2, int(20 * k)), g, fill="black", font=f_top)
+        dr.text((cx - tw / 2, int(20 * k)), g, fill="black", font=f_top)
 
     for i, (name, res, mw) in enumerate(rows):
         y = row_y[i]
-        # 左侧蛋白名（右对齐）
         tw = dr.textlength(name, font=f_side)
         dr.text((int(108 * k) - tw, y + tile_h / 2 - 11 * k), name, fill="black", font=f_side)
-        # 右侧分子量（左对齐）
         if mw:
             dr.text((mw_x, y + tile_h / 2 - 11 * k), mw, fill="black", font=f_side)
-        # 条带片
-        by = res.by_group()
-        for j, g in enumerate(groups):
-            b = by.get((repeat, g))
-            if b is None:
-                continue
-            canvas.paste(tile(_crop_band(res, repeat, g, aspect), res, b.image_index),
-                         (col_x[j], y))
+        strip, _frac = _row_strip(res, repeat, groups, strip_w, tile_h)
+        if strip is not None:
+            canvas.paste(strip, (strip_x0, y))
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

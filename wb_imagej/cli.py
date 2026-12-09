@@ -145,13 +145,9 @@ def main(argv: list[str] | None = None) -> int:
                          "不给则每张图各自自动识别（各图条数可以不同）")
     ap.add_argument("--roi-fit", default="global", choices=["global", "band"],
                     help="global=所有条带同尺寸框（默认，可比性最好）；band=每条带按自身大小")
-    ap.add_argument("--no-figure", action="store_true", help="不生成条带展示图与柱状图")
+    ap.add_argument("--no-figure", action="store_true", help="不生成条带展示图")
+    ap.add_argument("--no-ppt", action="store_true", help="不生成演示 PPT")
     ap.add_argument("--panel-repeat", type=int, default=1, help="条带展示图用第几次重复（默认 1）")
-    ap.add_argument("--chart-points", action="store_true", help="柱状图上叠加每次重复的散点")
-    ap.add_argument("--chart-image", default=None,
-                    help="用外部（如 Prism 导出）的柱状图替换表格里的图")
-    ap.add_argument("--chart-mode", default="preview", choices=["preview", "prism"],
-                    help="preview=先用同款预览图占位；prism=只留占位框")
     ap.add_argument("--no-prism", action="store_true", help="不生成 GraphPad Prism 工程文件")
     ap.add_argument("--prism-template", default=None,
                     help="用作样式的 .pzfx（会带出其 <Template> 块）")
@@ -461,30 +457,13 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = Path(args.out).parent
     if not args.no_figure:
         try:
-            from .figures import band_panel_all, bar_chart, chart_placeholder, _mw_text
+            from .figures import band_panel_all, _mw_text
             rep_n = max(1, min(args.panel_repeat, repeats))
             rows = [(item["name"], item["result"], _mw_text(item["cond"].get("mw", "")))
                     for item in results]
             rows.append((ref["name"], reference, _mw_text(ref["cond"].get("mw", ""))))
-            figures["panel"] = band_panel_all(
-                rows, groups, rep_n, out_dir / "图_条带.png")
-
-            charts = []
-            for item in results:
-                nm = item["name"]
-                if getattr(args, "chart_image", None):
-                    p = Path(args.chart_image)
-                    if not p.exists():
-                        raise FileNotFoundError(f"找不到柱状图：{p}")
-                    charts.append(p)
-                elif getattr(args, "chart_mode", "preview") == "prism":
-                    charts.append(chart_placeholder(
-                        out_dir / f"图_柱状_{nm}_占位.png", nm, "Prism_结果.pzfx"))
-                else:
-                    charts.append(bar_chart(
-                        item["ratio"], groups, repeats, nm, ref["name"],
-                        out_dir / f"图_柱状_{nm}.png", show_points=args.chart_points))
-            figures["charts"] = charts
+            # 只出一张：每个蛋白一行、每行一整条连续膜片（不切开）
+            figures["panel"] = band_panel_all(rows, groups, rep_n, out_dir / "图_条带.png")
         except Exception as exc:                      # 配图失败不影响主表
             print(f"[提示] 配图生成失败（{exc}），表格照常输出")
 
@@ -512,14 +491,17 @@ def main(argv: list[str] | None = None) -> int:
                        meta=meta, params=params, extra_sheets=args.detail,
                        figures=figures)
     print(f"\n表格已生成：{out}")
-    if figures:
-        if isinstance(figures, dict):
-            paths = [figures.get("panel")] + list(figures.get("charts") or [])
-        else:
-            paths = [v for fig in figures for v in fig.values()]
-        names = [Path(v).name for v in paths if v]
-        if names:
-            print("表格内配图：" + "，".join(dict.fromkeys(names)))
+    if figures.get("panel"):
+        print("表格内配图：" + Path(figures["panel"]).name)
+
+    # ---------- 演示用 PPT：只放那张条带图 ----------
+    if not args.no_ppt and figures.get("panel"):
+        try:
+            from .ppt import build_ppt
+            ppt = build_ppt(out_dir / "演示结果.pptx", figures["panel"])
+            print(f"演示 PPT：{ppt}")
+        except Exception as exc:
+            print(f"[提示] PPT 生成失败（{exc}）")
     if prism_paths:
         print("Prism 工程：" + "，".join(str(p) for p in prism_paths))
 
