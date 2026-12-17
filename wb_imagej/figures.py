@@ -116,9 +116,8 @@ def _row_strip(res: ImageResult, repeat: int, groups: list[str],
         return None, {}
 
     total_x = float(sum(x1 - x0 for _i, x0, x1, _c, _h, _m in raw))
-    target_aspect = strip_w / max(strip_h, 1)
-    crop_h = int(round(total_x / max(target_aspect, 0.5)))
-    crop_h = max(crop_h, int(round(0.95 * max(r[4] for r in raw))))
+    # 裁切宽高比必须等于槽位宽高比（strip_w : strip_h），否则贴上去会被拉伸变形
+    crop_h = max(16, int(round(total_x * strip_h / max(strip_w, 1))))
 
     segs = []
     for idx, x0, x1, cy, _hh, im in raw:
@@ -179,20 +178,32 @@ def band_panel_all(rows: list[tuple[str, ImageResult, str]],
     strip_x0 = 116 * k
     strip_w = ncol * lane_w - 8 * k
     W = int(strip_x0 + strip_w + 116 * k)
+    probe = ImageDraw.Draw(PILImage.new("RGB", (8, 8)))
+
+    # 分组名做成 45° 倾斜的小图（组名长也不会互相压住）
+    labels = []
+    for g in groups:
+        f = _text_font(g, int(15 * k))
+        tw = int(probe.textlength(g, font=f))
+        th = int(15 * k * 1.45)
+        tmp = PILImage.new("RGBA", (tw + 8 * k, th + 4 * k), (255, 255, 255, 0))
+        ImageDraw.Draw(tmp).text((4 * k, 1 * k), g, font=f, fill="black")
+        labels.append(tmp.rotate(45, expand=True, resample=PILImage.BICUBIC))
+    max_lh = max((r.height for r in labels), default=0)
+
     n = max(1, len(rows))
-    row_y = [int(58 * k + i * (tile_h + gap_y)) for i in range(n)]
+    top = max(58 * k, max_lh + 16 * k)
+    row_y = [int(top + i * (tile_h + gap_y)) for i in range(n)]
     H = int(row_y[-1] + tile_h + 10 * k)
     mw_x = int(W - 96 * k)
 
     canvas = PILImage.new("RGB", (W, H), "white")
     dr = ImageDraw.Draw(canvas)
 
-    # 顶部各分组名：按膜片等分位置居中
-    for j, g in enumerate(groups):
+    # 顶部各分组名：45° 倾斜、沿膜片等分位置居中
+    for j, rot in enumerate(labels):
         cx = strip_x0 + strip_w * (j + 0.5) / ncol
-        f_top = _text_font(g, int(15 * k))
-        tw = dr.textlength(g, font=f_top)
-        dr.text((cx - tw / 2, int(20 * k)), g, fill="black", font=f_top)
+        canvas.paste(rot, (int(cx - rot.width / 2), int(top - 8 * k - rot.height)), rot)
 
     for i, (name, res, mw) in enumerate(rows):
         y = row_y[i]
