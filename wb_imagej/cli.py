@@ -112,6 +112,14 @@ def _interactive(args):
     return args
 
 
+def _split_names(text: str) -> list[str]:
+    """分类型参数切分：英文逗号、中文逗号「，」、顿号「、」、分号都认。"""
+    t = str(text or "")
+    for ch in ("，", "、", "；", ";"):
+        t = t.replace(ch, ",")
+    return t.split(",")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="wb_imagej",
@@ -223,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
         def _split(items):
             out = []
             for it in items:
-                out += [x.strip() for x in str(it).split(",") if x.strip()]
+                out += [x.strip() for x in _split_names(it) if x.strip()]
             return out
 
         # --target 可写成 "ETS1=a.tif"（多目标）或 "a.tif"（单目标）
@@ -250,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
         ref = dict(name=args.reference_name, images=_split(args.reference),
                    band_row=(args.ref_band_row if args.ref_band_row is not None else args.band_row),
                    rois=None, lanes=None, mw=args.ref_mw, cond={})
-        groups = [g.strip() for g in args.groups.split(",") if g.strip()]
+        groups = [g.strip() for g in _split_names(args.groups) if g.strip()]
         repeats = args.repeats
         num_like = [g for g in groups if g.isdigit()]
         if num_like and len(groups) > len(num_like):

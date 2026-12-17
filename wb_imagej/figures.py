@@ -30,7 +30,8 @@ def _mw_text(mw: str) -> str:
 # --------------------------------------------------------------------------- #
 def _font(size: int, serif: bool = True, cjk: bool = False, bold: bool = False):
     if cjk:
-        names = ("msyhbd.ttc", "msyh.ttc", "simhei.ttf", "simsun.ttc") if bold else                 ("msyh.ttc", "simhei.ttf", "simsun.ttc")
+        names = (("simhei.ttf", "msyhbd.ttc", "msyh.ttc") if bold else
+                 ("simsun.ttc", "msyh.ttc", "simhei.ttf"))
     elif serif:
         names = ("timesbd.ttf", "times.ttf") if bold else ("times.ttf", "timesbd.ttf")
     else:
@@ -44,6 +45,13 @@ def _font(size: int, serif: bool = True, cjk: bool = False, bold: bool = False):
         return ImageFont.truetype("msyh.ttc", size)
     except Exception:
         return ImageFont.load_default()
+
+
+def _text_font(text: str, size: int, serif: bool = True):
+    """文本含中文就用中文字体（宋体/雅黑），纯英文仍用 Times/ Arial。"""
+    if any(ord(ch) > 127 for ch in str(text)):
+        return _font(size, serif=serif, cjk=True, bold=False)
+    return _font(size, serif=serif)
 
 
 def _crop_band(res: ImageResult, repeat: int, group: str, aspect: float) -> np.ndarray:
@@ -80,12 +88,25 @@ def _row_strip(res: ImageResult, repeat: int, groups: list[str],
         return None, {}
 
     # 先按图片分组算横向范围，再按"目标宽高比"定裁切高度（避免拉伸变形）
+    def _cell(idx: int, b) -> tuple[float, float]:
+        """这条泳道自己的横向格子：到左右相邻泳道中点为止（没有邻居就用 ROI 边界）。"""
+        det = res.detections[idx]
+        xs = sorted(l.x for l in det.lanes)
+        cx = b.roi.x + b.roi.w / 2.0
+        k = min(range(len(xs)), key=lambda t: abs(xs[t] - cx)) if xs else -1
+        left = (xs[k - 1] + xs[k]) / 2.0 if k > 0 else b.roi.x - 6
+        right = (xs[k] + xs[k + 1]) / 2.0 if 0 <= k < len(xs) - 1 else b.roi.x + b.roi.w + 6
+        left = min(left, b.roi.x - 2)
+        right = max(right, b.roi.x + b.roi.w + 2)
+        return left, right
+
     raw = []
     for idx in sorted({b.image_index for _j, b in items}):
         lbs = [(j, b) for j, b in items if b.image_index == idx]
         im = res.images[idx]
-        x0 = max(0, min(b.roi.x for _j, b in lbs) - 6)
-        x1 = min(im.width, max(b.roi.x + b.roi.w for _j, b in lbs) + 6)
+        cells = [(j, b) + _cell(idx, b) for j, b in lbs]
+        x0 = int(max(0, min(c[2] for c in cells)))
+        x1 = int(min(im.width, max(c[3] for c in cells)))
         if x1 - x0 < 4:
             continue
         cy = float(np.median([b.roi.y + b.roi.h / 2 for _j, b in lbs]))
@@ -150,7 +171,7 @@ def band_panel_all(rows: list[tuple[str, ImageResult, str]],
 
     rows = [(蛋白名, 结果, 分子量文字), ...]，最后一行放内参。
     """
-    k = 3
+    k = 2                                # 2 倍画布：贴进 Excel(560px)/PPT(~1250px) 都清晰
     tile_h = 48 * k
     gap_y = 20 * k
     lane_w = 100 * k
@@ -165,21 +186,22 @@ def band_panel_all(rows: list[tuple[str, ImageResult, str]],
 
     canvas = PILImage.new("RGB", (W, H), "white")
     dr = ImageDraw.Draw(canvas)
-    f_top = _font(int(15 * k))
-    f_side = _font(int(19 * k))
 
     # 顶部各分组名：按膜片等分位置居中
     for j, g in enumerate(groups):
         cx = strip_x0 + strip_w * (j + 0.5) / ncol
+        f_top = _text_font(g, int(15 * k))
         tw = dr.textlength(g, font=f_top)
         dr.text((cx - tw / 2, int(20 * k)), g, fill="black", font=f_top)
 
     for i, (name, res, mw) in enumerate(rows):
         y = row_y[i]
+        f_side = _text_font(name, int(19 * k))
         tw = dr.textlength(name, font=f_side)
         dr.text((int(108 * k) - tw, y + tile_h / 2 - 11 * k), name, fill="black", font=f_side)
         if mw:
-            dr.text((mw_x, y + tile_h / 2 - 11 * k), mw, fill="black", font=f_side)
+            f_mw = _text_font(mw, int(19 * k))
+            dr.text((mw_x, y + tile_h / 2 - 11 * k), mw, fill="black", font=f_mw)
         strip, _frac = _row_strip(res, repeat, groups, strip_w, tile_h)
         if strip is not None:
             canvas.paste(strip, (strip_x0, y))

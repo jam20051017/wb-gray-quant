@@ -262,7 +262,7 @@ def build_report(out_path: str | Path, *,
             c = ws.cell(row=row, column=2 + i)
             band = by.get((rep, g))
             c.value = band.gray if band else 0
-            _style(c, border=False, fmt="0.00")
+            _style(c, border=False, fmt="0")      # 灰度值取整，不留小数点
 
     for i, t in enumerate(targets):
         gray_row(r_gray0 + i, t["name"], t["result"])
