@@ -3,13 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WB 灰度定量（ImageJ 算法）</title>
+<title>WB 灰度定量 · 抗体检索</title>
 <style>
   :root{
     --bg:#f5f6f8; --card:#fff; --line:#e3e6ea; --text:#1f2328; --muted:#6b7280;
     --accent:#2563eb; --accent-2:#1d4ed8; --ok:#16a34a; --warn:#b45309; --err:#dc2626;
   }
   *{box-sizing:border-box}
+  .modbar{background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:50}
+  .modbar-in{max-width:1400px;margin:0 auto;padding:0 20px;display:flex;gap:6px;align-items:center;height:52px}
+  .modtab{border:1px solid transparent;background:transparent;color:var(--muted);font-size:14px;
+          font-weight:600;padding:8px 16px;border-radius:9px;cursor:pointer}
+  .modtab:hover{background:#f3f4f6;color:var(--text)}
+  .modtab.on{background:#eef2ff;border-color:#c7d2fe;color:#1d4ed8}
+  .modbrand{margin-right:auto;font-weight:700;font-size:15px;color:#111827}
+  #view-ab{position:fixed;left:0;right:0;top:53px;bottom:0;background:#f6f8fb}
+  #view-ab iframe{width:100%;height:100%;border:0;display:block}
   body{margin:0;background:var(--bg);color:var(--text);
        font-family:"Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;}
   .wrap{max-width:960px;margin:0 auto;padding:26px 20px 60px}
@@ -117,7 +126,14 @@
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="modbar">
+  <div class="modbar-in">
+    <span class="modbrand">实验室工具</span>
+    <button class="modtab on" data-tab="wb">WB 灰度定量</button>
+    <button class="modtab" data-tab="ab">抗体检索</button>
+  </div>
+</div>
+<div class="wrap" id="view-wb">
   <header>
     <h1>WB 灰度定量</h1>
     <span class="badge" id="ver">ImageJ 算法</span>
@@ -193,6 +209,10 @@
   </div>
 
   <footer>本地运行，只监听 127.0.0.1；关闭黑色命令行窗口即停止服务。</footer>
+</div>
+
+<div id="view-ab" class="hidden">
+  <iframe id="ab-frame" title="抗体信息快速检索" data-src="/ab/"></iframe>
 </div>
 
 <script>
@@ -881,6 +901,20 @@ $("btn-open").addEventListener("click", async () => {
 });
 
 window.addEventListener("resize", () => { if (entry()) draw(); });
+
+// ---------- 两个板块切换 ----------
+document.querySelectorAll(".modtab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll(".modtab").forEach(b => b.classList.toggle("on", b === btn));
+    $("view-wb").classList.toggle("hidden", tab !== "wb");
+    $("view-ab").classList.toggle("hidden", tab !== "ab");
+    if (tab === "ab") {
+      const f = $("ab-frame");
+      if (!f.getAttribute("src")) f.setAttribute("src", f.dataset.src);
+    }
+  });
+});
 
 // 输出目录默认值
 fetch("/api/info").then(r => r.json()).then(d => {

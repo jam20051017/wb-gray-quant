@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>抗体信息快速检索工具</title>
+<style>
+  :root{
+    --ink:#1a2330; --ink-2:#5a6675; --ink-3:#8c98a6;
+    --line:#e3e8ef; --bg:#f6f8fb; --card:#ffffff;
+    --brand:#1f4e79; --brand-2:#2f6fb0; --accent:#2563eb;
+    --ok:#0f7b52; --miss:#9aa4b1;
+    --shadow:0 1px 2px rgba(16,32,56,.06), 0 8px 24px rgba(16,32,56,.06);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,-apple-system,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1400px; margin:0 auto; padding:22px 24px 60px}
+  header.top{display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:18px}
+  h1{font-size:22px; margin:0; letter-spacing:.5px; font-weight:700}
+  h1 span{color:var(--brand); }
+  .sub{color:var(--ink-2); font-size:12.5px; margin-top:6px; line-height:1.7}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow)}
+  .panel{padding:18px 20px}
+  .grid{display:grid; grid-template-columns: 1.15fr .85fr; gap:16px}
+  @media(max-width:980px){ .grid{grid-template-columns:1fr} }
+  label.blk{display:block; font-size:12.5px; color:var(--ink-2); margin-bottom:8px; font-weight:600}
+  textarea{
+    width:100%; min-height:132px; resize:vertical; padding:12px 14px; font-size:14px; line-height:1.7;
+    border:1px solid var(--line); border-radius:10px; background:#fbfcfe; color:var(--ink);
+    font-family:"Consolas","Menlo","Microsoft YaHei",monospace; outline:none;
+  }
+  textarea:focus{border-color:var(--brand-2); background:#fff; box-shadow:0 0 0 3px rgba(47,111,176,.10)}
+  .hint{font-size:12px; color:var(--ink-3); margin-top:8px; line-height:1.7}
+  .cond{display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px}
+  textarea.mini{min-height:78px; font-size:13px; padding:10px 12px}
+  .appbox{display:flex; flex-wrap:wrap; gap:6px; padding:10px 12px; border:1px solid var(--line);
+    border-radius:10px; background:#fbfcfe; min-height:78px; align-content:flex-start}
+  .appbox label{display:inline-flex; align-items:center; gap:5px; font-size:13px; cursor:pointer;
+    padding:4px 9px; border:1px solid #e3e8ef; border-radius:7px; background:#fff; user-select:none}
+  .appbox label:hover{border-color:var(--brand-2)}
+  .appbox input{accent-color:var(--brand); margin:0; cursor:pointer}
+  .appbox label:has(input:checked){background:#eaf3ff; border-color:var(--brand-2); color:var(--brand)}
+  .chips{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+  .chip{font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--line);
+        background:#fff; color:var(--ink-2); cursor:pointer; transition:.15s}
+  .chip:hover{border-color:var(--brand-2); color:var(--brand); background:#f2f7fd}
+  .sites{display:grid; grid-template-columns:1fr 1fr; gap:8px 14px; margin-top:4px}
+  .site{display:flex; align-items:center; gap:8px; font-size:13px; color:var(--ink); padding:6px 8px;
+        border:1px solid var(--line); border-radius:9px; background:#fbfcfe; cursor:pointer}
+  .site input{accent-color:var(--brand-2); width:15px; height:15px}
+  .site small{color:var(--ink-3); font-size:11px}
+  .row-actions{display:flex; align-items:center; gap:10px; margin-top:16px; flex-wrap:wrap}
+  button{font-family:inherit; font-size:13.5px; padding:9px 18px; border-radius:9px; border:1px solid transparent;
+         cursor:pointer; transition:.15s; font-weight:600}
+  .btn-primary{background:var(--brand); color:#fff}
+  .btn-primary:hover{background:#173f63}
+  .btn-primary:disabled{background:#c3ccd8; cursor:not-allowed}
+  .btn-ghost{background:#fff; border-color:var(--line); color:var(--ink-2)}
+  .btn-ghost:hover{border-color:var(--brand-2); color:var(--brand)}
+  .btn-ok{background:var(--ok); color:#fff}
+  .btn-ok:hover{background:#0b6642}
+  .btn-ok:disabled{background:#c3ccd8; cursor:not-allowed}
+  .statusbar{margin-top:14px; font-size:12.5px; color:var(--ink-2); display:flex; align-items:center; gap:12px}
+  .bar{flex:1; height:6px; background:#e9eef5; border-radius:99px; overflow:hidden}
+  .bar i{display:block; height:100%; width:0; background:linear-gradient(90deg,#2f6fb0,#2563eb); transition:width .3s}
+  .badge{font-size:11px; padding:3px 8px; border-radius:999px; background:#eef3f9; color:var(--brand); font-weight:600}
+  .tablecard{margin-top:18px; overflow:hidden}
+  .tablecard h2{font-size:14px; margin:0; padding:14px 18px; border-bottom:1px solid var(--line);
+                display:flex; justify-content:space-between; align-items:center; font-weight:700}
+  .tablecard h2 em{font-style:normal; font-weight:500; font-size:12px; color:var(--ink-3)}
+  .scroll{max-height:62vh; overflow:auto}
+  table{border-collapse:separate; border-spacing:0; width:100%; font-size:12.5px}
+  thead th{position:sticky; top:0; z-index:2; background:#f0f4fa; color:var(--brand);
+           font-weight:700; text-align:left; padding:10px 12px; border-bottom:1px solid var(--line);
+           white-space:nowrap; font-size:12px}
+  tbody td{padding:10px 12px; border-bottom:1px solid #eef1f6; vertical-align:top; line-height:1.6}
+  tbody tr:hover td{background:#fafcff}
+  td.t{font-weight:600; color:var(--ink)}
+  td.cat{font-family:Consolas,Menlo,monospace; color:#24405f}
+  .miss{color:var(--miss); font-style:italic}
+  .pill{display:inline-block; font-size:11px; padding:3px 9px; border-radius:999px; white-space:nowrap; font-weight:600}
+  .pill.ok{background:#e8f6ef; color:var(--ok)}
+  .pill.no{background:#f2f4f7; color:#7b8794}
+  .pill.err{background:#fdeeee; color:#b4342b}
+  a.src{color:var(--accent); text-decoration:none; word-break:break-all; font-size:11.5px}
+  a.src:hover{text-decoration:underline}
+  .alts{font-size:11px; color:var(--ink-3); margin-top:3px}
+  footer{margin-top:22px; font-size:11.5px; color:var(--ink-3); line-height:1.9}
+  .kbd{font-family:Consolas,monospace; background:#eef2f7; padding:1px 6px; border-radius:5px; color:var(--brand)}
+  .empty{padding:52px 20px; text-align:center; color:var(--ink-3); font-size:13px}
+  .connbar{display:none; margin-bottom:14px; padding:11px 16px; border-radius:10px; font-size:12.5px; line-height:1.7;
+           background:#fdeeee; color:#8f2d24; border:1px solid #f3c9c5}
+  .connbar b{font-weight:700}
+  .connbar code{font-family:Consolas,monospace; background:#fff; padding:1px 6px; border-radius:5px; border:1px solid #f3c9c5}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>抗体信息<span>快速检索</span>工具</h1>
+      <div class="sub">按《抗体信息举例》方案，逐家检索厂商官网的一抗信息：名称、来源种属、种属反应性、应用、货号、分子量、稀释比例；可限定种属类别与应用。<br>
+        全部字段来自官网实际页面并附来源链接；官网未展示的项标注为“未检索到”，不做任何推测或补全。</div>
+    </div>
+    <div class="badge" id="siteCount">6 家官网</div>
+  </header>
+
+  <div class="connbar" id="connbar">
+    <b>未连接到本地检索服务。</b>请确认启动工具的黑色窗口仍然开着（关掉窗口就等于关掉服务），
+    然后点<a href="javascript:location.reload()">这里刷新页面</a>；窗口已关闭的话，重新启动工具再试。
+  </div>
+
+  <div class="grid">
+    <section class="card panel">
+      <label class="blk" for="targets">待检索靶标（每行一个，可填基因名 / 蛋白名，如 PARD3、p21、ZO-1）</label>
+      <textarea id="targets" spellcheck="false" placeholder="PARD3&#10;MLCK&#10;ZO-1"></textarea>
+      <div class="hint">常用靶标（点击填入）：</div>
+      <div class="chips" id="presets"></div>
+
+      <div class="cond">
+        <div>
+          <label class="blk" for="species">种属反应性（每行一个）</label>
+          <textarea id="species" class="mini" spellcheck="false" placeholder="Human&#10;Mouse"></textarea>
+          <div class="hint" style="margin-top:4px">填抗体能检测的样本种属，如 Human、Mouse；留空不限。</div>
+        </div>
+        <div>
+          <label class="blk" for="apps">应用（可多选，留空不限）</label>
+          <div class="appbox" id="apps">
+            <label><input type="checkbox" value="WB"><span>WB</span></label>
+            <label><input type="checkbox" value="IHC"><span>IHC</span></label>
+            <label><input type="checkbox" value="IF"><span>IF</span></label>
+            <label><input type="checkbox" value="IP"><span>IP</span></label>
+            <label><input type="checkbox" value="FC"><span>FC</span></label>
+            <label><input type="checkbox" value="ELISA"><span>ELISA</span></label>
+            <label><input type="checkbox" value="ChIP"><span>ChIP</span></label>
+          </div>
+        </div>
+      </div>
+
+      <label class="checkline" style="display:flex;align-items:center;gap:6px;margin-top:14px;font-size:13px;color:var(--ink-2);cursor:pointer">
+        <input type="checkbox" id="withDetail" style="accent-color:var(--brand);cursor:pointer">
+        同时生成「抗体明细」表（名称/别名/反应种属/观测分子量/种属反应性/货号/厂家/稀释方法）
+      </label>
+
+      <div class="row-actions">
+        <button class="btn-primary" id="run">开始检索</button>
+        <button class="btn-ghost" id="clear">清空</button>
+      </div>
+      <div class="statusbar" id="statusbar" style="display:none">
+        <div class="bar"><i id="barfill"></i></div>
+        <span id="statustext">准备中…</span>
+      </div>
+    </section>
+
+    <section class="card panel">
+      <label class="blk">检索站点</label>
+      <div class="sites" id="sites"></div>
+      <div class="hint" style="margin-top:14px">
+        站点由文档指定。Proteintech / Affinity / Bioss 取数快；CST、Invitrogen、abcam 的搜索页为动态渲染，单站点约 10–30 秒。<br>
+        同一靶标建议保留全部站点，便于横向比较种属与稀释比差异。
+      </div>
+      <div class="row-actions">
+        <button class="btn-ok" id="export" disabled>导出 Excel</button>
+        <span class="hint" id="exportHint">检索完成后可导出</span>
+      </div>
+    </section>
+  </div>
+
+  <section class="card tablecard">
+    <h2>检索结果 <em id="tableInfo">尚未检索</em></h2>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:88px">靶标</th>
+            <th style="width:132px">生产商</th>
+            <th style="width:230px">一抗名称</th>
+            <th style="width:96px">货号</th>
+            <th style="width:78px">来源种属</th>
+            <th style="width:140px">种属反应性</th>
+            <th style="width:170px">应用</th>
+            <th style="width:110px">分子量</th>
+            <th style="width:200px">稀释比例</th>
+            <th style="width:150px">来源链接</th>
+            <th style="width:76px">状态</th>
+          </tr>
+        </thead>
+        <tbody id="tbody">
+          <tr><td colspan="11"><div class="empty">输入靶标后点击“开始检索”，结果将实时显示在这里</div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    数据核对提示：表格中每个单元格的内容都能在对应“来源链接”页面上找到原文；标注“未检索到”表示该官网当次检索未展示该项信息，不代表产品不具备该性能。
+    导出文件包含 <span class="kbd">抗体信息</span>（与示例表同版式，含二抗固定信息）和 <span class="kbd">各厂商对照</span> 两个工作表，并保留每次检索的页面快照（工具目录下“证据快照”）。
+  </footer>
+</div>
+
+<script>
+const SITE_HINT = {
+  ptg:"Proteintech 武汉三鹰", aff:"亲科生物 Affinity", bioss:"博奥森 Bioss",
+  cst:"Cell Signaling", thermo:"Invitrogen 赛默飞", abcam:"abcam"
+};
+const PRESETS = ["PARD3","MLCK","MLC","p-MLC","ZO-1","Occludin","GAPDH","p21"];
+let jobId = null, timer = null, rows = [];
+
+const $ = s => document.querySelector(s);
+
+async function loadSites(){
+  const r = await fetch("api/sites"); const list = await r.json();
+  $("#sites").innerHTML = list.map(s => `
+    <label class="site"><input type="checkbox" value="${s.key}" checked>
+      <span>${s.label}<br><small>${SITE_HINT[s.key]||""}</small></span></label>`).join("");
+  $("#siteCount").textContent = list.length + " 家官网";
+}
+function loadPresets(){
+  $("#presets").innerHTML = PRESETS.map(p=>`<span class="chip" data-v="${p}">${p}</span>`).join("");
+  $("#presets").onclick = e => {
+    if(!e.target.classList.contains("chip")) return;
+    const v = e.target.dataset.v, ta = $("#targets");
+    const cur = ta.value.split("\n").map(s=>s.trim()).filter(Boolean);
+    if(!cur.includes(v)) cur.push(v);
+    ta.value = cur.join("\n");
+  };
+}
+function esc(s){ return (s??"").toString().replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function cell(v){
+  const t = (v ?? "").toString().trim();
+  if(!t || t === "未检索到") return `<td class="miss">未检索到</td>`;
+  return `<td>${esc(t)}</td>`;
+}
+function render(){
+  const tb = $("#tbody");
+  if(!rows.length){ return; }
+  tb.innerHTML = rows.map(r=>{
+    const st = r.status === "已检索" ? `<span class="pill ok">已检索</span>`
+             : r.status === "检索失败" ? `<span class="pill err">检索失败</span>`
+             : `<span class="pill no">未检索到</span>`;
+    const alts = (r.alternatives && r.alternatives.length>1)
+      ? `<div class="alts" title="${esc(r.alternatives.map(a=>a.name+'（'+a.catalog+'）').join('\n'))}">另有 ${r.alternatives.length-1} 个候选</div>` : "";
+    const url = r.url ? `<a class="src" href="${esc(r.url)}" target="_blank" rel="noreferrer">${esc(r.url.replace(/^https?:\/\//,'').slice(0,42))}…</a>` : `<span class="miss">—</span>`;
+    return `<tr>
+      <td class="t">${esc(r.target)}</td>
+      <td>${esc(r.site_label)}</td>
+      <td>${(r.name&&r.name!=="未检索到")?esc(r.name):'<span class="miss">未检索到</span>'}${alts}</td>
+      <td class="cat">${(r.catalog&&r.catalog!=="未检索到")?esc(r.catalog):'<span class="miss">未检索到</span>'}</td>
+      ${cell(r.host)}
+      ${cell(r.reactivity)}
+      ${cell(r.applications)}
+      ${cell(r.mw)}
+      ${cell(r.dilution)}
+      <td>${url}</td>
+      <td>${st}</td>
+    </tr>`;
+  }).join("");
+}
+function setProgress(done,total,current){
+  $("#statusbar").style.display = "flex";
+  const pct = total ? Math.round(done/total*100) : 0;
+  $("#barfill").style.width = pct + "%";
+  $("#statustext").textContent = `已完成 ${done}/${total}　${current||""}`;
+}
+
+async function run(){
+  const targets = $("#targets").value.split("\n").map(s=>s.trim()).filter(Boolean);
+  const sites = [...document.querySelectorAll("#sites input:checked")].map(i=>i.value);
+  const species = $("#species").value.split("\n").map(s=>s.trim()).filter(Boolean);
+  const apps = [...document.querySelectorAll("#apps input:checked")].map(i=>i.value);
+  if(!targets.length){ alert("请先输入至少一个靶标"); return; }
+  if(!sites.length){ alert("请至少选择一个检索站点"); return; }
+  rows = [];
+  $("#export").disabled = true; $("#exportHint").textContent = "检索完成后可导出";
+  $("#tableInfo").textContent = "检索中…";
+  $("#tbody").innerHTML = `<tr><td colspan="11"><div class="empty">正在逐站点检索，请稍候…</div></td></tr>`;
+  $("#run").disabled = true;
+  setProgress(0, targets.length * sites.length, "正在提交任务…");
+
+  let resp;
+  try{
+    resp = await fetch("api/run", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({targets, sites, species, apps, with_detail: $("#withDetail").checked})});
+  }catch(e){
+    return fail("无法连接本地检索服务：请确认启动工具的窗口没有被关闭，然后刷新页面重试。");
+  }
+  if(!resp.ok){ return fail("本地服务返回异常（HTTP " + resp.status + "），请重启工具后再试。"); }
+
+  let d;
+  try{ d = await resp.json(); }catch(e){ return fail("本地服务返回内容无法解析，请重启工具后再试。"); }
+  if(d.error){ return fail(d.error); }
+  jobId = d.job;
+  poll();
+}
+function fail(msg){
+  $("#run").disabled = false;
+  $("#statusbar").style.display = "flex";
+  $("#barfill").style.width = "0%";
+  const t = $("#statustext");
+  t.style.color = "#b4342b";
+  t.textContent = msg;
+  $("#tableInfo").textContent = "未开始";
+  $("#tbody").innerHTML = `<tr><td colspan="11"><div class="empty">${esc(msg)}</div></td></tr>`;
+  ping();
+}
+let pollFails = 0;
+async function poll(){
+  clearTimeout(timer);
+  let s;
+  try{
+    const r = await fetch("api/status?job=" + jobId);
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    s = await r.json();
+    pollFails = 0;
+  }catch(e){
+    if(++pollFails > 3){ return fail("与本地服务的连接中断，请确认启动窗口仍在运行后重试。"); }
+    timer = setTimeout(poll, 1500);
+    return;
+  }
+  rows = s.rows || [];
+  if(rows.length){ render(); $("#tableInfo").textContent = `已获得 ${rows.length} 条（共 ${s.total} 项）`; }
+  setProgress(s.done, s.total, s.current);
+  if(s.state === "done"){
+    $("#run").disabled = false;
+    $("#export").disabled = false;
+    $("#exportHint").textContent = "包含 4 个工作表，可直接分享";
+    $("#tableInfo").textContent = `共 ${rows.length} 条 · 完成于 ` + new Date().toLocaleTimeString();
+    $("#statustext").style.color = "";
+    $("#statustext").textContent = `检索完成（${s.total} 项）`;
+    return;
+  }
+  if(s.state === "error"){
+    $("#run").disabled = false;
+    $("#statustext").style.color = "#b4342b";
+    $("#statustext").textContent = "出错：" + (s.error||"未知错误");
+    return;
+  }
+  timer = setTimeout(poll, 900);
+}
+
+/* 连接状态检测：服务窗口被关掉时立刻给出提示，而不是点了没反应 */
+let connTimer = null;
+function showConn(on){
+  $("#connbar").style.display = on ? "block" : "none";
+}
+async function ping(){
+  try{
+    const r = await fetch("api/ping", {cache:"no-store"});
+    if(!r.ok) throw new Error("bad");
+    showConn(false);
+    return true;
+  }catch(e){
+    showConn(true);
+    return false;
+  }
+}
+
+$("#run").onclick = run;
+$("#clear").onclick = ()=>{ $("#targets").value=""; $("#species").value="";
+  document.querySelectorAll("#apps input").forEach(i=>i.checked=false); };
+$("#export").onclick = async ()=>{
+  if(!jobId) return;
+  try{
+    const r = await fetch("api/export?job=" + jobId);
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    const blob = await r.blob();
+    let name = "抗体信息检索结果.xlsx";
+    const cd = r.headers.get("Content-Disposition") || "";
+    const m = cd.split("''")[1];
+    if(m) name = decodeURIComponent(m);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+  }catch(e){
+    alert("导出失败：" + e.message + "\n请确认启动窗口仍在运行。");
+  }
+};
+(async ()=>{
+  const ok = await ping();
+  if(ok){ await loadSites(); }
+  loadPresets();
+  connTimer = setInterval(ping, 10000);
+})();
+</script>
+</body>
+</html>

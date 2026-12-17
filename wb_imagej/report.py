@@ -332,15 +332,9 @@ def build_report(out_path: str | Path, *,
         cond_row(r_cond0 + i, t["name"], (t.get("cond") or {}))
     cond_row(r_cond0 + k, reference_name, (meta.get("reference_cond") or {}))
 
-    # ---------- 配图：一张连续膜片图（不切开） ----------
-    if panel and Path(panel).exists():
-        from openpyxl.drawing.image import Image as XLImage
-
-        im = XLImage(str(panel))
-        w0, h0 = im.width, im.height
-        im.width = panel_w
-        im.height = int(h0 * panel_w / max(w0, 1))
-        ws.add_image(im, f"A{img_top}")
+    # ---------- 配图区：留白，图片由使用者自己插入 ----------
+    # 行位置（img_top 起、img_rows 行高）已按图_条带.png 的比例预留好，只是不自动贴图；
+    # 选中这个空白区直接插入图片即可放到同样的位置。
 
     # ---------- 附加明细页 ----------
     if extra_sheets:

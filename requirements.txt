@@ -3,3 +3,5 @@ scipy>=1.10
 pillow>=9.5
 openpyxl>=3.1
 python-pptx>=0.6.21
+requests>=2.31
+playwright>=1.40

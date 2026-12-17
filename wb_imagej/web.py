@@ -20,7 +20,7 @@ import webbrowser
 from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
 
@@ -59,8 +59,44 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     # ---------------- GET ----------------
+    def _send_raw(self, code, body: bytes, ctype: str, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _antibody(self, method: str, path: str, parsed):
+        """第二板块：抗体检索（wb_imagej/antibody）。"""
+        from .antibody import server as ab
+        sub = path[len("/ab"):] or "/"
+        if method == "GET":
+            code, body, ctype, extra = ab.api_get(sub, parse_qs(parsed.query))
+            return self._send_raw(code, body, ctype, extra)
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            raw = self.rfile.read(length) if length else b"{}"
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except Exception:
+            payload = {}
+        code, obj = ab.api_post(sub, payload)
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        return self._send_raw(code, body, "application/json; charset=utf-8")
+
     def do_GET(self):
-        path = unquote(urlparse(self.path).path)
+        parsed = urlparse(self.path)
+        path = unquote(parsed.path)
+        if path == "/ab":
+            self.send_response(302)
+            self.send_header("Location", "/ab/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path.startswith("/ab/"):
+            return self._antibody("GET", path, parsed)
         if path in ("/", "/index.html"):
             f = WEBUI / "index.html"
             if not f.exists():
@@ -99,7 +135,10 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------------- POST ----------------
     def do_POST(self):
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path.startswith("/ab/"):
+            return self._antibody("POST", path, parsed)
         try:
             length = int(self.headers.get("Content-Length", 0))
             raw = self.rfile.read(length) if length else b"{}"
@@ -326,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = f"http://127.0.0.1:{port}/"
     print("=" * 62)
-    print("  WB 灰度定量（ImageJ 算法）—— 网页版")
+    print("  实验室工具 · 网页版（两个板块：WB 灰度定量 / 抗体检索）")
     print(f"  已启动：{url}")
     print("  用完后关闭这个黑窗口即可停止服务。")
     print("=" * 62)
