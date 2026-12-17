@@ -365,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     url = f"http://127.0.0.1:{port}/"
     print("=" * 62)
-    print("  实验室工具 · 网页版（两个板块：WB 灰度定量 / 抗体检索）")
+    print("  WB · 网页版（两个板块：WB 灰度定量 / 抗体检索）")
     print(f"  已启动：{url}")
     print("  用完后关闭这个黑窗口即可停止服务。")
     print("=" * 62)

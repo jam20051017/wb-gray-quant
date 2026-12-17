@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from wb_imagej import __version__ as VERSION  # noqa: E402
 
-NAME = "实验室工具"
+NAME = "WB"
 TOP_FILES = ["使用说明.txt", "README.md", "run.bat", "run_gui.bat",
              "install_python.ps1", "requirements.txt"]
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".venv", "*.pyo")
