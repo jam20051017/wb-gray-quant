@@ -4,6 +4,8 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-3776ab.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![ImageJ](https://img.shields.io/badge/Algorithm-ImageJ-e97a1c.svg)](https://imagej.net/)
 
+> **EN:** An automated Western Blot densitometry tool following the ImageJ workflow: band grayscale, target/reference ratio, and a report Excel matching your template.
+
 从 Western Blot 原始扫描图（TIFF / PNG / JPG，8-bit 或 16-bit）自动算出**条带灰度值**与
 **目的条带/内参条带比值**，并直接生成与 `WB-结果分析.xlsx` 版式一致的报告表格。
 
