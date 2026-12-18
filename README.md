@@ -1,5 +1,9 @@
 # WB 灰度定量工具（ImageJ 算法实现）
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.9%2B-3776ab.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![ImageJ](https://img.shields.io/badge/Algorithm-ImageJ-e97a1c.svg)](https://imagej.net/)
+
 从 Western Blot 原始扫描图（TIFF / PNG / JPG，8-bit 或 16-bit）自动算出**条带灰度值**与
 **目的条带/内参条带比值**，并直接生成与 `WB-结果分析.xlsx` 版式一致的报告表格。
 
@@ -432,3 +436,12 @@ python tools/package.py --portable# 免安装版（~60 MB，内含 runtime，解
 `runtime` 是 Python 官方 embeddable 包 + 依赖 wheel 装进 `Lib\site-packages`，
 `python312._pth` 里额外加了 `Lib\site-packages`、`..`（让 `-m wb_imagej` 能找到上层程序）和 `import site`；
 为控制体积删掉了 pip / 各包 tests / `__pycache__`（160 MB → 压缩后 60 MB）。
+
+
+---
+
+## ⭐ 支持这个项目
+
+如果它帮你省下了时间，欢迎点个 **Star**，也欢迎提 Issue 或 PR —— 这能让更多需要它的人看到。
+
+- License: [MIT](./LICENSE)
